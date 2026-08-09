@@ -72,7 +72,7 @@ class GasCsvWriter:
         row = dict.fromkeys(FIELDS, "")
 
         # 保存采集时间和编号
-        row["时间"] = timestamp.isoformat(timespec="seconds")
+        row["时间"] = timestamp.isoformat(timespec="microseconds")
         row["编号"] = f"{sample_id:06d}"
 
         # 把四种气体读数按照通道名称保存

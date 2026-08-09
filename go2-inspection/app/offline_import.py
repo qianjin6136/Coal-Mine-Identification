@@ -30,7 +30,8 @@ _BATCH_ID_RE = re.compile(r"^direct-[0-9a-f]{16}$")
 _INPUT_DIRECTORIES = ("gas", "thermal", "visible")
 _VISIBLE_MANIFEST_SUFFIXES = {".jpg", ".jpeg", ".png"}
 _THERMAL_NAME_RE = re.compile(
-    r"^thermal_(?P<date>\d{8})_(?P<time>\d{6})_(?P<sample>\d{6})\.png$",
+    r"^thermal_(?P<date>\d{8})_(?P<time>\d{6})"
+    r"(?:_(?P<microsecond>\d{6}))?_(?P<sample>\d{6})\.png$",
     re.IGNORECASE,
 )
 _FLAT_VISIBLE_NAME_RE = re.compile(
@@ -411,56 +412,44 @@ class OfflineBatchManager:
             source / "thermal", archive_root / "thermal"
         )
         diagnostics = [*gas_diagnostics, *thermal_diagnostics]
-        samples: list[dict[str, Any]] = []
-        for sample_key in sorted(set(gas_samples) | set(thermal_samples)):
-            gas = gas_samples.get(sample_key)
-            thermal = thermal_samples.get(sample_key)
-            warnings: list[str] = []
-            if gas is None:
-                warnings.append("missing_gas_row")
-            if thermal is None:
-                warnings.append("missing_thermal_frame")
-            if warnings:
+        visible_ids = {
+            item.stem
+            for item in self._visible_items(source / "visible")
+            if item.is_file()
+        }
+        linked_visible_ids: set[str] = set()
+        for sample_key, thermal in thermal_samples.items():
+            visible_capture_id = str(thermal.get("visible_capture_id") or "")
+            if not visible_capture_id:
+                continue
+            linked_visible_ids.add(visible_capture_id)
+            if visible_capture_id not in visible_ids:
+                thermal["warning"] = "missing_visible_frame"
                 diagnostics.append(
                     {
-                        "scope": "sensors",
+                        "scope": "images",
                         "level": "warning",
                         "sample_key": sample_key,
-                        "message": ", ".join(warnings),
+                        "message": "missing_visible_frame",
                     }
                 )
-            merged = dict(gas or {})
-            merged.update(
-                {
-                    "sample_key": sample_key,
-                    "sample_id": (
-                        (gas or thermal or {}).get("sample_id") or ""
-                    ),
-                    "captured_at": (
-                        (gas or {}).get("captured_at")
-                        or (thermal or {}).get("captured_at")
-                        or ""
-                    ),
-                    "thermal_stored_path": (
-                        (thermal or {}).get("thermal_stored_path")
-                    ),
-                    "thermal_sha256": (thermal or {}).get("thermal_sha256"),
-                    "thermal_minimum_c": (thermal or {}).get(
-                        "thermal_minimum_c"
-                    ),
-                    "thermal_maximum_c": (thermal or {}).get(
-                        "thermal_maximum_c"
-                    ),
-                    "thermal_average_c": (thermal or {}).get(
-                        "thermal_average_c"
-                    ),
-                    "thermal_metadata_status": (thermal or {}).get(
-                        "thermal_metadata_status"
-                    ),
-                    "warning": "; ".join(warnings) or None,
-                }
+        if linked_visible_ids:
+            for capture_id in sorted(visible_ids - linked_visible_ids):
+                diagnostics.append(
+                    {
+                        "scope": "images",
+                        "level": "warning",
+                        "capture_id": capture_id,
+                        "message": "missing_thermal_frame",
+                    }
+                )
+        samples = [*gas_samples.values(), *thermal_samples.values()]
+        samples.sort(
+            key=lambda sample: (
+                str(sample.get("captured_at") or ""),
+                str(sample.get("sample_key") or ""),
             )
-            samples.append(merged)
+        )
         self.repository.replace_sensor_samples(
             batch_id,
             samples,
@@ -546,7 +535,8 @@ class OfflineBatchManager:
             raise ValidationError("gas sample_id must be numeric")
         normalized_id = sample_id.zfill(6)
         result: dict[str, Any] = {
-            "sample_key": f"{parsed:%Y%m%d_%H%M%S}_{normalized_id}",
+            "sample_key": f"gas_{parsed:%Y%m%d_%H%M%S_%f}_{normalized_id}",
+            "sample_type": "gas",
             "captured_at": timestamp,
             "sample_id": normalized_id,
             "gas_error": str(row.get("error", "")).strip() or None,
@@ -622,8 +612,12 @@ class OfflineBatchManager:
                 payload = source_path.read_bytes()
                 validate_image_bytes(payload, self.inspection_service.max_image_bytes)
                 sample_id = match.group("sample")
+                microsecond = match.group("microsecond")
                 filename_timestamp = datetime.strptime(
-                    match.group("date") + match.group("time"), "%Y%m%d%H%M%S"
+                    match.group("date")
+                    + match.group("time")
+                    + (microsecond or "000000"),
+                    "%Y%m%d%H%M%S%f",
                 ).replace(tzinfo=_CHINA_TIMEZONE)
                 stats = None
                 metadata_status = "valid"
@@ -647,9 +641,10 @@ class OfflineBatchManager:
                     image.verify()
                 destination = archive_root / relative
                 self._copy_atomic(source_path, destination)
-                sample_key = (
-                    f"{match.group('date')}_{match.group('time')}_{sample_id}"
-                )
+                timestamp_key = f"{match.group('date')}_{match.group('time')}"
+                if microsecond:
+                    timestamp_key += f"_{microsecond}"
+                sample_key = f"thermal_{timestamp_key}_{sample_id}"
                 if sample_key in samples:
                     raise ValidationError(f"duplicate thermal sample: {sample_key}")
                 if metadata_error:
@@ -662,11 +657,15 @@ class OfflineBatchManager:
                         }
                     )
                 samples[sample_key] = {
+                    "sample_key": sample_key,
+                    "sample_type": "thermal",
                     "sample_id": sample_id,
                     "captured_at": (
                         stats.captured_at
                         if stats is not None
-                        else filename_timestamp.isoformat(timespec="seconds")
+                        else filename_timestamp.isoformat(
+                            timespec="microseconds" if microsecond else "seconds"
+                        )
                     ),
                     "thermal_stored_path": str(destination),
                     "thermal_sha256": hashlib.sha256(payload).hexdigest(),
@@ -680,6 +679,11 @@ class OfflineBatchManager:
                         stats.average_c if stats is not None else None
                     ),
                     "thermal_metadata_status": metadata_status,
+                    "visible_capture_id": (
+                        f"color_{match.group('date')}_{match.group('time')}_{microsecond}"
+                        if microsecond
+                        else None
+                    ),
                 }
             except Exception as exc:
                 diagnostics.append(

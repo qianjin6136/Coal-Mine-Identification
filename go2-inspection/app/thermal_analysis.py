@@ -98,7 +98,7 @@ def parse_thermal_stats(
     if not minimum <= average <= maximum:
         raise ValidationError("thermal metadata must satisfy minimum <= average <= maximum")
     return ThermalStats(
-        captured_at=expected.isoformat(timespec="seconds"),
+        captured_at=expected.isoformat(),
         sample_id=expected_sample_id,
         minimum_c=minimum,
         maximum_c=maximum,
@@ -140,8 +140,13 @@ def analyze_thermal_samples(
     last_reported: dict[tuple[str, int], datetime] = {}
     suppressed_count = 0
     for sample, maximum, captured_at in raw_candidates:
-        station = _nearest_station(
-            captured_at, recognized, association_window_seconds
+        visible_capture_id = str(sample.get("visible_capture_id") or "")
+        station = (
+            _station_for_capture_id(visible_capture_id, recognized)
+            if visible_capture_id
+            else _nearest_station(
+                captured_at, recognized, association_window_seconds
+            )
         )
         station_number = station[1] if station is not None else None
         key = (
@@ -156,7 +161,7 @@ def analyze_thermal_samples(
             ).total_seconds() < cooldown_seconds
         event = ThermalEvent(
             sample_key=str(sample.get("sample_key") or ""),
-            captured_at=captured_at.isoformat(timespec="seconds"),
+            captured_at=captured_at.isoformat(),
             maximum_c=maximum,
             image_path=str(sample.get("thermal_stored_path") or "") or None,
             station_number=station_number,
@@ -231,6 +236,19 @@ def _nearest_station(
         key=lambda item: (item[0], -item[3], item[4], item[2]),
     )
     return delta, number, capture_id
+
+
+def _station_for_capture_id(
+    capture_id: str,
+    recognized: Sequence[tuple[datetime, int, str, float]],
+) -> tuple[float, int, str] | None:
+    """新格式热像只关联共享时间戳对应的可见光抓拍。"""
+
+    matches = [item for item in recognized if item[2] == capture_id]
+    if not matches:
+        return None
+    _, number, matched_id, _ = max(matches, key=lambda item: item[3])
+    return 0.0, number, matched_id
 
 
 def _parse_timestamp(value: Any, *, require_timezone: bool = False) -> datetime:

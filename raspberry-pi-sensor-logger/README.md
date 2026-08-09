@@ -128,7 +128,7 @@ SENSOR_LOGGER_CAMERA_DEVICE=/dev/video2 ./scripts/diagnose_hardware.sh
 
 ```bash
 cd ~/sensor-reader
-.venv/bin/python -m sensor_logger --interval 5 --camera-interval 2
+.venv/bin/python -m sensor_logger --gas-interval 5 --camera-interval 1
 ```
 
 气体或热像初始化失败时，默认只把对应通道记为错误，其他可用设备会继续采集；USB 相机断开后也会在后续周期重试。现场验收时可加 `--require-all-hardware`，要求三类硬件在启动时全部可用。
@@ -137,8 +137,8 @@ cd ~/sensor-reader
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `--interval` | `2` 秒 | 气体与热像采样周期；正式服务设为 5 秒 |
-| `--camera-interval` | `2` 秒 | USB 相机拍照周期 |
+| `--gas-interval` | `5` 秒 | 气体采样周期；`--interval` 是兼容别名 |
+| `--camera-interval` | `1` 秒 | 热像与 USB 相机共用的图像采集周期 |
 | `--serial-port` | `/dev/serial0` | 气体模组串口 |
 | `--camera-device` | `0` | OpenCV 编号，也可写 `/dev/video0` |
 | `--camera-width` | `1920` | 请求宽度 |
@@ -177,7 +177,7 @@ sudo systemctl stop sensor-logger.service
 sudo systemctl disable sensor-logger.service
 ```
 
-服务使用安装脚本的当前用户与当前项目绝对路径，默认气体/热像每 5 秒、可见光每 2 秒采集。移动项目目录后应重新运行 `./scripts/install_service.sh`。
+服务使用安装脚本的当前用户与当前项目绝对路径，默认气体每 5 秒独立采集，热像与可见光每 1 秒使用同一个微秒级时间戳采集。移动项目目录后应重新运行 `./scripts/install_service.sh`。
 
 ## 8. 数据与日志
 
@@ -187,7 +187,7 @@ sensor-reader/
 │   ├── gas/
 │   │   └── gas_2026-08-06.csv
 │   ├── thermal/
-│   │   └── thermal_20260806_153005_000001.png
+│   │   └── thermal_20260806_153005_123456_000001.png
 │   └── visible/
 │       └── color_20260806_153005_123456.jpg
 └── logs/
@@ -196,9 +196,9 @@ sensor-reader/
     └── ...
 ```
 
-气体 CSV 固定为 `时间、编号、CH4(%LEL)、O2(%VOL)、CO(ppm)、H2S(ppm)、状态` 七列。热像 PNG 的伪彩热图会顺时针旋转 90° 保存，顶部时间和温度统计文字保持水平可读；PNG 同时含 `thermal_stats_v1` 文本元数据（时间、编号、传感器原始尺寸和最低/最高/平均温度）。照片和热像都先写临时文件，再原子发布，避免上位机读取半个文件。
+气体 CSV 固定为 `时间、编号、CH4(%LEL)、O2(%VOL)、CO(ppm)、H2S(ppm)、状态` 七列，并保存气体线程独立生成的微秒级时间戳。热像 PNG 的伪彩热图会顺时针旋转 90° 保存，顶部时间和温度统计文字保持水平可读；PNG 同时含 `thermal_stats_v1` 文本元数据（时间、编号、传感器原始尺寸和最低/最高/平均温度）。热像文件和可见光照片共用完整时间戳，可按 `YYYYMMDD_HHMMSS_ffffff` 一一配对。照片和热像都先写临时文件，再原子发布，避免上位机读取半个文件。
 
-20 分钟内，可见光按 2 秒一次约产生 600 张图片。程序不会自动删除历史数据，因此每次巡检前应检查磁盘容量。
+20 分钟内，热像与可见光按 1 秒一次各约产生 1200 张图片，气体约产生 240 行记录。程序不会自动删除历史数据，因此每次巡检前应检查磁盘容量。
 
 ## 9. 导出到 U 盘
 

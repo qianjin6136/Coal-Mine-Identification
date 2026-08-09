@@ -6,10 +6,11 @@ import time
 import math
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Protocol
 
 from sensor_logger.gas import CHANNELS
-from sensor_logger.models import GasReading, SampleResult
+from sensor_logger.models import GasReading, GasSampleResult, ImagePairResult
 
 
 class GasReader(Protocol):
@@ -28,32 +29,37 @@ class ImageWriter(Protocol):
     def write(self, temperatures, timestamp, sample_id): ...
 
 
+class VisibleResult(Protocol):
+    package_path: Path | None
+    errors: tuple[str, ...]
+
+
+class VisibleLogger(Protocol):
+    def capture(self, timestamp: datetime) -> VisibleResult: ...
+
+
 class StopEvent(Protocol):
     def is_set(self) -> bool: ...
 
     def wait(self, timeout: float) -> bool: ...
 
 
-class SensorLogger:
-    """在同一个 sample_id 下保存气体表格和热像图片。"""
+class GasLogger:
+    """独立读取四合一气体传感器并追加一行 CSV。"""
 
     def __init__(
         self,
         gas_reader: GasReader,
-        camera: Camera,
         csv_writer: CsvWriter,
-        image_writer: ImageWriter,
     ) -> None:
         self._gas_reader = gas_reader
-        self._camera = camera
         self._csv_writer = csv_writer
-        self._image_writer = image_writer
 
-    def capture(self, sample_id: int, timestamp: datetime) -> SampleResult:
+    def capture(self, sample_id: int, timestamp: datetime) -> GasSampleResult:
         service_errors: list[str] = []
         try:
             readings = self._gas_reader.read_all()
-        except Exception as error:  # 串口整体故障时仍要保存热像
+        except Exception as error:
             message = f"气体读取失败：{error}"
             service_errors.append(message)
             readings = tuple(
@@ -66,25 +72,50 @@ class SensorLogger:
                 for channel, slave_id in CHANNELS
             )
 
-        png_path = None
-        try:
-            frame = self._camera.read_frame()
-            png_path = self._image_writer.write(frame, timestamp, sample_id)
-        except Exception as error:  # I2C 或磁盘故障不能丢失气体行
-            service_errors.append(f"热像读取或保存失败：{error}")
-
         csv_path = self._csv_writer.append(
             timestamp, sample_id, readings, errors=service_errors
         )
         reading_errors = tuple(
             reading.error for reading in readings if reading.error
         )
-        return SampleResult(
+        return GasSampleResult(
             sample_id=sample_id,
             timestamp=timestamp,
             csv_path=csv_path,
-            png_path=png_path,
             errors=reading_errors + tuple(service_errors),
+        )
+
+
+class ImagePairLogger:
+    """用同一个时间戳保存一帧热像和一张可见光照片。"""
+
+    def __init__(
+        self,
+        camera: Camera,
+        image_writer: ImageWriter,
+        visible_logger: VisibleLogger,
+    ) -> None:
+        self._camera = camera
+        self._image_writer = image_writer
+        self._visible_logger = visible_logger
+
+    def capture(self, sample_id: int, timestamp: datetime) -> ImagePairResult:
+        errors: list[str] = []
+        thermal_path = None
+        try:
+            frame = self._camera.read_frame()
+            thermal_path = self._image_writer.write(frame, timestamp, sample_id)
+        except Exception as error:
+            errors.append(f"热像读取或保存失败：{error}")
+
+        visible_result = self._visible_logger.capture(timestamp)
+        errors.extend(visible_result.errors)
+        return ImagePairResult(
+            sample_id=sample_id,
+            timestamp=timestamp,
+            thermal_path=thermal_path,
+            visible_path=visible_result.package_path,
+            errors=tuple(errors),
         )
 
 

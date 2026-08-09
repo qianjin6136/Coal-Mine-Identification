@@ -21,8 +21,8 @@ HEADER_HEIGHT = 64
 THERMAL_STATS_METADATA_KEY = "thermal_stats_v1"
 THERMAL_STATS_SCHEMA_VERSION = 1
 
-# 每次温度采样读取三帧并逐像素取中值，降低偶发跳点。
-FRAMES_PER_READING = 3
+# 每次图像周期只读取一帧，保证 2 Hz 传感器可稳定跟上 1 秒采集周期。
+FRAMES_PER_READING = 1
 
 # 显示范围使用 2%～98% 分位数，避免单个异常像素控制整幅图的颜色。
 DISPLAY_LOW_PERCENTILE = 0.02
@@ -239,7 +239,7 @@ class ThermalImageWriter:
         font = _load_font()
         draw.text(
             (12, 6),
-            f"MLX90640  {timestamp.isoformat(timespec='seconds')}  Sample {sample_id:06d}",
+            f"MLX90640  {timestamp.isoformat(timespec='microseconds')}  Sample {sample_id:06d}",
             fill="white",
             font=font,
         )
@@ -251,7 +251,9 @@ class ThermalImageWriter:
         )
 
         self.directory.mkdir(parents=True, exist_ok=True)
-        filename = f"thermal_{timestamp:%Y%m%d_%H%M%S}_{sample_id:06d}.png"
+        filename = (
+            f"thermal_{timestamp:%Y%m%d_%H%M%S_%f}_{sample_id:06d}.png"
+        )
         final_path = self.directory / filename
         temporary_path = final_path.with_suffix(".tmp")
         png_info = PngImagePlugin.PngInfo()
@@ -260,7 +262,7 @@ class ThermalImageWriter:
             json.dumps(
                 {
                     "schema_version": THERMAL_STATS_SCHEMA_VERSION,
-                    "captured_at": timestamp.isoformat(timespec="seconds"),
+                    "captured_at": timestamp.isoformat(timespec="microseconds"),
                     "sample_id": sample_id,
                     "width": WIDTH,
                     "height": HEIGHT,
