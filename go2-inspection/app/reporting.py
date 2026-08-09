@@ -19,6 +19,7 @@ from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
 from .errors import ReportNotReadyError
+from .station_numbers import is_allowed_station_number
 from .storage import CaptureRepository
 from .thermal_analysis import (
     THERMAL_ASSOCIATION_WINDOW_SECONDS,
@@ -51,6 +52,7 @@ STATUS_PRECEDENCE = {
 
 ITEM_DEFINITIONS = (
     ("roller_jam", "托辊卡死检测"),
+    ("station_number", "编号识别"),
     ("foreign_object", "皮带机异物检测"),
     ("coal_pile", "堆煤检测"),
     ("inspection_marker", "沿线巡检标牌"),
@@ -66,6 +68,7 @@ ITEM_DEFINITIONS = (
 )
 
 VISUAL_ITEM_IDS = {
+    "station_number",
     "foreign_object",
     "coal_pile",
     "inspection_marker",
@@ -76,6 +79,7 @@ VISUAL_ITEM_IDS = {
 }
 
 CAPTURE_ITEM_IDS = {
+    "station_number",
     "foreign_object",
     "coal_pile",
     "substation_led_meter",
@@ -109,6 +113,7 @@ REASON_LABELS = {
     "station_marker_not_detected": "未检测到编号牌",
     "no_confirmed_station_number_readings": "没有可信的工位编号读数",
     "multi_frame_station_numbers_do_not_agree": "多帧工位编号不一致",
+    "station_number_unreadable_for_coal_rule": "编号未识别，无法确认对应位置",
     "no_confirmed_frame_readings": "没有可信的数字表读数",
     "multi_frame_readings_do_not_agree": "多帧数字表读数不一致",
     "analog_reference_missing": "缺少指针表正常参考",
@@ -369,6 +374,23 @@ def build_prototype_report(evidence_path: str | None = None) -> BatchReport:
             evidence_path=evidence_path,
         ),
         Assessment(
+            "station_number", "编号识别", STATUS_NORMAL,
+            "识别为 11 号", "编号识别结果已确认",
+            "demo_capture_011", "2026-08-05T09:15:30+08:00", "11号区段", 0.89,
+        ),
+        Assessment(
+            "coal_pile", "堆煤检测", STATUS_ABNORMAL,
+            "检测到堆煤", "编号牌确认后检测到煤堆即判为异常",
+            "demo_capture_011", "2026-08-05T09:15:30+08:00", "11号区段",
+            evidence_path=evidence_path,
+        ),
+        Assessment(
+            "station_number", "编号识别", STATUS_REVIEW,
+            "编号未识别成功", "没有可信的编号识别结果",
+            "demo_capture_unknown", "2026-08-05T09:15:45+08:00",
+            "编号未知（需复核）",
+        ),
+        Assessment(
             "foreign_object", "皮带机异物检测", STATUS_ABNORMAL,
             "检测到异物 1 处", "编号牌确认后检出彩色布条",
             "demo_capture_002", "2026-08-05T09:16:00+08:00", "05号区段", 0.82,
@@ -437,7 +459,7 @@ def build_prototype_report(evidence_path: str | None = None) -> BatchReport:
         gas_summaries=gas_summaries,
         thermal_summary=thermal,
         quality_issues=[
-            "5类巡检标牌现场样本尚未提供；编号牌仅用于托辊位置关联",
+            "5类巡检标牌现场样本尚未提供；编号牌仅用于位置关联",
             "指针表本阶段仅检出插图，读数/刻度标定待后续完成",
             "H2S 有 2 条通信超时样本，需人工复核传感器连接",
         ],
@@ -456,6 +478,39 @@ def _assess_capture(capture: Mapping[str, Any]) -> list[Assessment]:
     station_confirmed = _station_confirmed(modules)
 
     capture_assessments: list[Assessment] = []
+    station_module = (
+        modules.get("station_number") if isinstance(modules, Mapping) else None
+    )
+    if station_confirmed and isinstance(station_module, Mapping):
+        station_number = int(station_module["number"])
+        capture_assessments.append(
+            Assessment(
+                "station_number",
+                "编号识别",
+                STATUS_NORMAL,
+                f"识别为 {station_number} 号",
+                "编号识别结果已确认",
+                capture_id,
+                capture_time,
+                location,
+                _as_float(station_module.get("confidence")),
+                manually_corrected=manual,
+            )
+        )
+    else:
+        capture_assessments.append(
+            Assessment(
+                "station_number",
+                "编号识别",
+                STATUS_REVIEW,
+                "编号未识别成功",
+                _module_reason(station_module, "没有可信的编号识别结果"),
+                capture_id,
+                capture_time,
+                "编号未知（需复核）",
+                manually_corrected=manual,
+            )
+        )
     foreign_module = modules.get("foreign_object") if isinstance(modules, Mapping) else None
     foreign_objects = [
         item for item in objects if item.get("type") == "foreign_object"
@@ -490,44 +545,39 @@ def _assess_capture(capture: Mapping[str, Any]) -> list[Assessment]:
             )
         )
 
-    coal_objects = [item for item in objects if item.get("type") == "coal_pile"]
     coal_module = modules.get("coal_presence") if isinstance(modules, Mapping) else None
-    if (station_confirmed or manual) and (
-        coal_objects
-        or (
-            isinstance(coal_module, Mapping)
-            and coal_module.get("status") == "confirmed"
-            and coal_module.get("present") is True
-        )
+    coal: Assessment | None
+    if (
+        isinstance(coal_module, Mapping)
+        and coal_module.get("status") == "confirmed"
+        and coal_module.get("present") is True
     ):
         coal = Assessment(
             "coal_pile", "堆煤检测", STATUS_ABNORMAL, "检测到堆煤",
             "编号牌确认后检测到煤堆即判为异常", capture_id, capture_time, location,
-            _max_confidence(coal_objects), evidence, manual,
+            evidence_path=evidence,
         )
-    elif (station_confirmed or manual) and (
-        manual
-        or (
-            isinstance(coal_module, Mapping)
-            and coal_module.get("status") == "confirmed"
-            and coal_module.get("present") is False
-        )
+    elif (
+        isinstance(coal_module, Mapping)
+        and coal_module.get("status") == "confirmed"
+        and coal_module.get("present") is False
     ):
         coal = Assessment(
             "coal_pile", "堆煤检测", STATUS_NORMAL, "未检测到堆煤",
-            "编号牌确认后检测模型已运行且 present=false",
+            "本次煤堆检查结论为未检出",
             capture_id, capture_time, location,
-            manually_corrected=manual,
         )
+    elif (
+        isinstance(coal_module, Mapping)
+        and coal_module.get("reason") == "station_number_unreadable_for_coal_rule"
+    ):
+        # 编号失败已经作为独立项目输出，避免同一问题再伪装成煤堆结论。
+        coal = None
     else:
         coal = Assessment(
             "coal_pile", "堆煤检测", STATUS_REVIEW,
-            "待编号牌确认" if not station_confirmed else "待样本/不可用",
-            (
-                "堆煤/异物在确认编号牌后才计入有效巡检项"
-                if not station_confirmed
-                else _module_reason(coal_module, "煤堆检测模型未配置或未运行")
-            ),
+            "待检查",
+            _module_reason(coal_module, "煤堆检查未产生有效结论"),
             capture_id, capture_time, location, manually_corrected=manual,
         )
 
@@ -545,7 +595,13 @@ def _assess_capture(capture: Mapping[str, Any]) -> list[Assessment]:
     analog = _analog_assessment(
         analog_module, objects, capture_id, capture_time, location, evidence, manual
     )
-    return [*capture_assessments, coal, digital, *indicators, analog]
+    return [
+        *capture_assessments,
+        *([coal] if coal is not None else []),
+        digital,
+        *indicators,
+        analog,
+    ]
 
 
 def _digital_assessment(
@@ -689,7 +745,7 @@ def _station_confirmed(modules: Mapping[str, Any] | None) -> bool:
         value = int(number)
     except (TypeError, ValueError):
         return False
-    return 1 <= value <= 10
+    return is_allowed_station_number(value)
 
 
 def _batch_visual_assessments(

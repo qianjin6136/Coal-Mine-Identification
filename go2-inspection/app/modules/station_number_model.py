@@ -36,7 +36,7 @@ class StationNumberRecognition:
 
 
 class StationNumberTemplateModel:
-    """保存 1～10 号白色字形模板，并使用带平移容差的 Dice 距离分类。"""
+    """保存 1～16 号白色字形模板，并使用带平移容差的 Dice 距离分类。"""
 
     def __init__(
         self,

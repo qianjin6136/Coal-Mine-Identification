@@ -9,6 +9,7 @@ import math
 from typing import Any, Mapping, Sequence
 
 from .errors import ValidationError
+from .station_numbers import is_allowed_station_number
 
 
 THERMAL_STATS_METADATA_KEY = "thermal_stats_v1"
@@ -198,7 +199,7 @@ def _recognized_station_captures(
             captured_at = _parse_timestamp(capture.get("capture_time"))
         except (TypeError, ValueError, ValidationError):
             continue
-        if not 1 <= number <= 10:
+        if not is_allowed_station_number(number):
             continue
         confidence = _optional_finite_float(station.get("confidence")) or 0.0
         result.append(

@@ -9,7 +9,7 @@ E:\视觉识别\Coal Mine Identification\go2_inspection\runtime_data\datasets\st
 ```
 
 本数据集只有一个检测类别：`station_marker`（实体区段编号牌）。YOLO 负责定位
-编号牌，数字 1～10 仍由后续编号识别模块读取。屏幕中显示的递归画面、蓝色门、
+编号牌，数字 1～16 仍由后续编号识别模块读取，其中 1～10 为主要验收范围。屏幕中显示的递归画面、蓝色门、
 水瓶和蓝色箭头牌均不作为目标。
 
 数据统计：
@@ -31,7 +31,7 @@ runtime_data\datasets\station_marker_v2\previews\test.jpg
 原先误放在 `sample/编号/3` 中的数字 4 图片已经移动到 `sample/编号/4`。分类器裁剪构建器
 按 SHA-256 匹配已有人工框，因此移动目录不会使框标定失效，并会以纠正后的数字目录为准。
 
-## 2. 更新 1～10 编号分类器
+## 2. 更新 1～16 编号分类器
 
 先从复核过的 YOLO 框生成只含编号牌的裁剪集，再训练分类器：
 
@@ -50,7 +50,7 @@ runtime_data\models\station_number_templates_v2.npz
 runtime_data\station_number\training_metrics_v2.json
 ```
 
-运行配置已经使用 1～10、上述 V2 模型和校准后的 `0.46` 置信度阈值。新增或移动原图后，
+运行配置允许 1～16，并使用上述 V2 模型和校准后的 `0.46` 置信度阈值。新增或移动原图后，
 请新建一个版本化输出目录，避免把不同批次的裁剪样本混在一起。
 
 ## 3. 使用当前最新版 YOLO26 训练

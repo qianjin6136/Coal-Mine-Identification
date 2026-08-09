@@ -1,11 +1,10 @@
-"""煤堆有/无模块；支持检测框与图像启发式兜底。"""
+"""按已确认编号和运行时异常编号列表判定煤堆有无。"""
 
 from __future__ import annotations
 
 from typing import Any, Mapping
 
 from .base import ModuleContext
-from .field_cv import detect_coal_piles
 
 
 class CoalPresenceModule:
@@ -14,53 +13,55 @@ class CoalPresenceModule:
     def __init__(self, config: Mapping[str, Any]) -> None:
         self.config = dict(config)
 
-    def run(self, context: ModuleContext) -> dict[str, Any]:
+    def run(
+        self,
+        context: ModuleContext,
+        station_result: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del context
         if not self.config.get("enabled", True):
             return {"enabled": False, "status": "disabled", "present": None}
-        if not self.config.get("model_ready", False):
+        abnormal_numbers = {
+            int(value)
+            for value in self.config.get("abnormal_station_numbers", [])
+        }
+        if not abnormal_numbers:
+            return {
+                "enabled": True,
+                "status": "confirmed",
+                "present": False,
+                "reason": "no_abnormal_station_numbers_configured",
+                "detections": [],
+                "source": "station_number_rule",
+            }
+        if not isinstance(station_result, Mapping) or station_result.get(
+            "status"
+        ) != "confirmed":
             return {
                 "enabled": True,
                 "status": "unavailable",
                 "present": None,
-                "reason": str(
-                    self.config.get("reason") or "coal_field_model_not_trained"
-                ),
+                "reason": "station_number_unreadable_for_coal_rule",
                 "detections": [],
+                "source": "station_number_rule",
             }
-
-        detections = [
-            item for item in context.objects if item.get("type") == "coal_pile"
-        ]
-        used_fallback = False
-        if (
-            not detections
-            and self.config.get("allow_image_fallback", True)
-        ):
-            for path in context.image_paths:
-                detections.extend(detect_coal_piles(path))
-            used_fallback = bool(detections)
-
-        if (
-            not detections
-            and not context.detector_configured
-            and not self.config.get("allow_image_fallback", True)
-        ):
+        try:
+            number = int(station_result.get("number"))
+        except (TypeError, ValueError):
             return {
                 "enabled": True,
                 "status": "unavailable",
                 "present": None,
-                "reason": "coal_detector_not_configured",
+                "reason": "station_number_unreadable_for_coal_rule",
                 "detections": [],
+                "source": "station_number_rule",
             }
-
+        present = number in abnormal_numbers
         return {
             "enabled": True,
             "status": "confirmed",
-            "present": bool(detections),
-            "detections": detections,
-            "source": "image_fallback" if used_fallback else "detector",
-            "confidence": max(
-                (float(item.get("confidence") or 0.0) for item in detections),
-                default=0.0,
-            ),
+            "present": present,
+            "station_number": number,
+            "detections": [],
+            "source": "station_number_rule",
         }

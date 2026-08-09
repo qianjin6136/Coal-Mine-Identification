@@ -41,18 +41,6 @@ class ModuleRegistry:
             elif isinstance(module, DigitalMeterModule) and module.recognizer is None:
                 status = "unavailable"
                 reason = "digital_meter_model_not_trained"
-            elif isinstance(module, CoalPresenceModule) and not config.get(
-                "model_ready", False
-            ):
-                status = "unavailable"
-                reason = str(config.get("reason") or "coal_field_model_not_trained")
-            elif (
-                isinstance(module, CoalPresenceModule)
-                and not detector_configured
-                and not config.get("allow_image_fallback", True)
-            ):
-                status = "unavailable"
-                reason = "coal_detector_not_configured"
             elif isinstance(module, ForeignObjectModule) and not config.get(
                 "model_ready", False
             ):
@@ -103,7 +91,13 @@ class ModuleRegistry:
         results: dict[str, dict[str, Any]] = {}
         for module in self.modules:
             try:
-                results[module.module_id] = module.run(context)
+                if isinstance(module, CoalPresenceModule):
+                    results[module.module_id] = module.run(
+                        context,
+                        results.get("station_number"),
+                    )
+                else:
+                    results[module.module_id] = module.run(context)
             except Exception as exc:
                 # 一个小模块失败不能阻止其他模块保存结果。
                 results[module.module_id] = {

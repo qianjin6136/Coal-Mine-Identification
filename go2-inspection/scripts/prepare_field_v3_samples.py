@@ -14,14 +14,12 @@ import numpy as np
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = PROJECT_ROOT.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
 CLASS_NAMES = [
     "station_marker",
-    "coal_pile",
     "foreign_object",
     "digital_meter",
     "analog_meter",
@@ -123,31 +121,6 @@ def _detect_bright_cloth(image: np.ndarray) -> list[tuple[int, int, int, int]]:
     return boxes
 
 
-def _detect_coal_pile(image: np.ndarray) -> list[tuple[int, int, int, int]]:
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    dark = cv2.inRange(gray, 0, 55)
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    low_sat = cv2.inRange(hsv, (0, 0, 0), (179, 70, 70))
-    mask = cv2.bitwise_and(dark, low_sat)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    boxes: list[tuple[int, int, int, int]] = []
-    height, width = image.shape[:2]
-    min_area = width * height * 0.01
-    for contour in contours:
-        area = cv2.contourArea(contour)
-        if area < min_area:
-            continue
-        x, y, w, h = cv2.boundingRect(contour)
-        if y + h < height * 0.35:
-            continue
-        if w < width * 0.08 or h < height * 0.05:
-            continue
-        boxes.append((x, y, x + w, y + h))
-    return boxes[:2]
-
-
 def _detect_analog_meter(image: np.ndarray) -> list[tuple[int, int, int, int]]:
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     gray = cv2.medianBlur(gray, 5)
@@ -244,19 +217,25 @@ def _annotate_for_kind(
     image: np.ndarray, kind: str
 ) -> list[tuple[str, tuple[int, int, int, int]]]:
     labels: list[tuple[str, tuple[int, int, int, int]]] = []
-    if kind in {"number", "cloth", "root"}:
+    if kind in {"number", "cloth", "number_without_cloth"}:
         for box in _detect_blue_markers(image):
             labels.append(("station_marker", box))
-        for box in _detect_bright_cloth(image):
-            labels.append(("foreign_object", box))
-        if kind in {"number", "root"}:
-            for box in _detect_coal_pile(image):
-                labels.append(("coal_pile", box))
-    if kind == "light":
+        if kind == "cloth":
+            for box in _detect_bright_cloth(image):
+                labels.append(("foreign_object", box))
+    if kind.startswith("light_"):
         for box in _detect_digital_meter(image):
             labels.append(("digital_meter", box))
         indicators = _detect_indicators(image)
+        expected = {
+            "light_red": {"indicator_red"},
+            "light_green": {"indicator_green"},
+            "light_both": {"indicator_red", "indicator_green"},
+            "light_none": set(),
+        }[kind]
         for name, boxes in indicators.items():
+            if name not in expected:
+                continue
             for box in boxes:
                 labels.append((name, box))
     if kind == "pointertable":
@@ -281,7 +260,7 @@ def main() -> None:
     parser.add_argument(
         "--sample-root",
         type=Path,
-        default=REPO_ROOT / "sample",
+        default=PROJECT_ROOT / "sample",
     )
     parser.add_argument(
         "--field-root",
@@ -297,16 +276,15 @@ def main() -> None:
     args = parser.parse_args()
 
     mapping = {
-        "number": args.sample_root / "number",
-        "light": args.sample_root / "light",
-        "pointertable": args.sample_root / "pointertable",
-        "cloth": args.sample_root / "cloth",
-        "root": args.sample_root,
-    }
-    # Also include project-local coal/conveyor as weak positives.
-    extra = {
-        "coal_extra": PROJECT_ROOT / "sample" / "煤堆",
-        "conveyor_extra": PROJECT_ROOT / "sample" / "传送带",
+        "number": args.sample_root / "编号",
+        "cloth": args.sample_root / "编号" / "有布条",
+        "number_without_cloth": args.sample_root / "编号" / "无布条",
+        "light_red": args.sample_root / "灯与数字表" / "只有红灯",
+        "light_green": args.sample_root / "灯与数字表" / "只有绿灯",
+        "light_both": args.sample_root / "灯与数字表" / "都有",
+        "light_none": args.sample_root / "灯与数字表" / "都没有",
+        "pointertable": args.sample_root / "指针表" / "有",
+        "pointertable_none": args.sample_root / "指针表" / "无",
     }
 
     field_root = args.field_root
@@ -320,16 +298,10 @@ def main() -> None:
         if kind == "root":
             # Only loose files directly under sample root.
             images = [path for path in images if path.parent == source]
-        label_kind = "number" if kind == "root" else kind
+        label_kind = kind
         for image in images:
             destination = field_root / kind / image.name
             _link_or_copy(image, destination)
-            organized.append((label_kind, destination))
-    for kind, source in extra.items():
-        for image in _collect_images(source):
-            destination = field_root / kind / image.name
-            _link_or_copy(image, destination)
-            label_kind = "number" if "coal" in kind or "conveyor" in kind else kind
             organized.append((label_kind, destination))
 
     dataset_root = args.dataset_root

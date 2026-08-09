@@ -5,9 +5,6 @@
 # Training / validation sample images (large local assets)
 /sample/
 
-# Unit / integration tests (keep local only)
-/tests/
-
 # Ultralytics / detector caches under data/
 /data/
 

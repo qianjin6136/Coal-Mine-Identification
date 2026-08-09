@@ -2,11 +2,8 @@
   "coal_presence": {
     "enabled": true,
     "training_enabled": true,
-    "model_ready": true,
-    "allow_image_fallback": true,
-    "reason": "coal_cv_fallback_enabled",
-    "mode": "binary_presence",
-    "positive_class": "coal_pile"
+    "abnormal_station_numbers": [],
+    "mode": "station_number_rule"
   },
   "foreign_object": {
     "enabled": true,
@@ -18,7 +15,7 @@
   "station_number": {
     "enabled": true,
     "training_enabled": true,
-    "allowed_numbers": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    "allowed_numbers": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
     "samples_path": "configs/station_number_samples_v2.json",
     "model_path": "runtime_data/models/station_number_templates_v2.npz",
     "recognition_mode": "image_classifier",

@@ -7,7 +7,6 @@ from pathlib import Path
 from ..domain import BoundingBox, CaptureMetadata, Detection
 from ..modules.field_cv import (
     detect_analog_meters,
-    detect_coal_piles,
     detect_foreign_objects,
     detect_indicator_lights,
     detect_station_markers,
@@ -30,8 +29,6 @@ class FieldCvDetector:
         del metadata
         detections: list[Detection] = []
         for item in detect_station_markers(image_path):
-            detections.append(self._to_detection(item, frame_index))
-        for item in detect_coal_piles(image_path):
             detections.append(self._to_detection(item, frame_index))
         for item in detect_foreign_objects(image_path):
             detections.append(self._to_detection(item, frame_index))

@@ -53,7 +53,12 @@ class InspectionPipeline:
             frame_detections.append(detections)
 
         # 短连拍中同一目标常被重复检出，先融合再对外输出可减少重复告警。
-        fused = fuse_detections(frame_detections, self.fusion_iou)
+        fused = [
+            detection
+            for detection in fuse_detections(frame_detections, self.fusion_iou)
+            if detection.type != "coal_pile"
+            and detection.class_id != "coal_pile"
+        ]
         location_text = self._location_text(metadata.station_id)
         objects = [detection.to_dict(location_text) for detection in fused]
         if not self.detector.configured:
@@ -115,9 +120,6 @@ def merge_module_detections(
             if isinstance(item, dict):
                 merged.append(item)
 
-    coal = modules.get("coal_presence") if isinstance(modules, dict) else None
-    if isinstance(coal, dict) and coal.get("status") == "confirmed":
-        _extend(coal.get("detections"))
     foreign = modules.get("foreign_object") if isinstance(modules, dict) else None
     if isinstance(foreign, dict) and foreign.get("status") == "confirmed":
         _extend(foreign.get("detections"))

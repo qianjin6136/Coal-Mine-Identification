@@ -1,7 +1,7 @@
 {
   "name": "field_detect_v1",
-  "description": "现场 number/light/pointertable/cloth 多类检测数据集",
-  "sample_root": "../sample",
+  "description": "现场编号牌/布条/数字表/红绿灯/指针表六类检测数据集",
+  "sample_root": "sample",
   "field_root": "sample/field_v3",
   "dataset_root": "runtime_data/datasets/field_detect_v1",
   "classes_path": "configs/classes_field_detect.json",

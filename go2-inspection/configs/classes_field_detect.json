@@ -5,12 +5,6 @@
     "name_cn": "托辊位置编号牌",
     "train": true
   },
-  "coal_pile": {
-    "id": "coal_pile",
-    "type": "coal_pile",
-    "name_cn": "堆煤",
-    "train": true
-  },
   "foreign_object": {
     "id": "foreign_object",
     "type": "foreign_object",

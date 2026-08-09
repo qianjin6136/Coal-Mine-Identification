@@ -10,6 +10,7 @@ from threading import RLock
 from typing import Any, Mapping
 
 from .errors import ConfigurationError, ValidationError
+from .station_numbers import MAX_STATION_NUMBER, MIN_STATION_NUMBER
 
 
 MODULE_IDS = (
@@ -114,11 +115,13 @@ class RuntimeSettingsManager:
             "detector": {"confidence", "mode"},
             "pipeline": {"fusion_iou"},
             "digital_meter": {"minimum_frame_confidence"},
+            "coal_presence": {"abnormal_station_numbers"},
             "modules": set(MODULE_IDS),
         }
         if set(settings) != set(expected):
             raise ValidationError(
-                "runtime settings must contain detector, pipeline, digital_meter and modules"
+                "runtime settings must contain detector, pipeline, digital_meter, "
+                "coal_presence and modules"
             )
         for section, keys in expected.items():
             value = settings.get(section)
@@ -137,6 +140,7 @@ class RuntimeSettingsManager:
             "detector": {"confidence", "mode"},
             "pipeline": {"fusion_iou"},
             "digital_meter": {"minimum_frame_confidence"},
+            "coal_presence": {"abnormal_station_numbers"},
             "modules": set(MODULE_IDS),
         }
         unknown_sections = set(patch) - set(allowed)
@@ -176,6 +180,10 @@ class RuntimeSettingsManager:
             settings["digital_meter"]["minimum_frame_confidence"],
             "digital_meter.minimum_frame_confidence",
         )
+        abnormal_station_numbers = _station_number_list(
+            settings["coal_presence"]["abnormal_station_numbers"],
+            "coal_presence.abnormal_station_numbers",
+        )
         modules: dict[str, bool] = {}
         for module_id in MODULE_IDS:
             enabled = settings["modules"][module_id]
@@ -191,6 +199,9 @@ class RuntimeSettingsManager:
             "digital_meter": {
                 "minimum_frame_confidence": meter_confidence,
             },
+            "coal_presence": {
+                "abnormal_station_numbers": abnormal_station_numbers,
+            },
             "modules": modules,
         }
 
@@ -205,6 +216,7 @@ def build_runtime_defaults(
     """从项目默认配置提取 UI 允许调整的安全子集。"""
 
     digital_config = module_config.get("digital_meter", {})
+    coal_config = module_config.get("coal_presence", {})
     return {
         "detector": {
             "mode": detector_mode,
@@ -214,6 +226,11 @@ def build_runtime_defaults(
         "digital_meter": {
             "minimum_frame_confidence": float(
                 digital_config.get("minimum_frame_confidence", 0.55)
+            )
+        },
+        "coal_presence": {
+            "abnormal_station_numbers": list(
+                coal_config.get("abnormal_station_numbers", [])
             )
         },
         "modules": {
@@ -249,6 +266,13 @@ def merge_module_runtime_settings(
     digital["minimum_frame_confidence"] = runtime["digital_meter"][
         "minimum_frame_confidence"
     ]
+    coal = merged.setdefault("coal_presence", {})
+    if not isinstance(coal, dict):
+        coal = {}
+        merged["coal_presence"] = coal
+    coal["abnormal_station_numbers"] = list(
+        runtime["coal_presence"]["abnormal_station_numbers"]
+    )
     return merged
 
 
@@ -262,3 +286,19 @@ def _bounded_float(value: Any, name: str) -> float:
     if not math.isfinite(number) or not 0.0 <= number <= 1.0:
         raise ValidationError(f"{name} must be between 0 and 1")
     return number
+
+
+def _station_number_list(value: Any, name: str) -> list[int]:
+    if not isinstance(value, list):
+        raise ValidationError(f"{name} must be an array")
+    numbers: set[int] = set()
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, int):
+            raise ValidationError(f"{name} must contain integers")
+        if not MIN_STATION_NUMBER <= item <= MAX_STATION_NUMBER:
+            raise ValidationError(
+                f"{name} values must be between {MIN_STATION_NUMBER} "
+                f"and {MAX_STATION_NUMBER}"
+            )
+        numbers.add(item)
+    return sorted(numbers)

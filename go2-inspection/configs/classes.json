@@ -1,10 +1,4 @@
 {
-  "coal_pile": {
-    "id": "coal_pile",
-    "type": "coal_pile",
-    "name_cn": "堆煤",
-    "train": true
-  },
   "analog_meter": {
     "id": "analog_meter",
     "type": "analog_meter",

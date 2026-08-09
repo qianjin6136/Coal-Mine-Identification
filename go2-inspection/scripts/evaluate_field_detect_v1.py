@@ -20,7 +20,6 @@ from app.domain import CaptureMetadata, RobotPose
 
 CLASS_NAMES = [
     "station_marker",
-    "coal_pile",
     "foreign_object",
     "digital_meter",
     "analog_meter",

@@ -1,7 +1,7 @@
 "use strict";
 
 const MODULE_LABELS = {
-  coal_presence: "堆煤检测（待现场模型）",
+  coal_presence: "堆煤检测",
   station_number: "编号位置关联（内部）",
   digital_meter: "变电硐室 LED 仪表",
   analog_meter: "水泵三表（待样本）",
@@ -40,7 +40,7 @@ const REASON_LABELS = {
   station_number_template_confirmed: "编号模板匹配已确认",
   station_image_classifier_not_trained: "工位编号识别模型尚未训练",
   station_id_is_not_numeric: "任务工位不是数字编号",
-  station_number_outside_1_to_10: "工位编号不在允许范围内",
+  station_number_outside_1_to_10: "工位编号不在 1–16 允许范围内",
   station_number_outside_allowed_range: "工位编号不在当前模型支持范围内",
   station_marker_not_detected: "YOLO 未检测到编号牌，未执行编号读取",
   invalid_station_marker_bbox: "YOLO 编号牌目标框无效",
@@ -663,6 +663,9 @@ function renderRuntimeSettings(payload) {
   setRangeValue("detector-confidence", current.detector.confidence);
   setRangeValue("fusion-iou", current.pipeline.fusion_iou);
   setRangeValue("meter-confidence", current.digital_meter.minimum_frame_confidence);
+  byId("coal-abnormal-stations").value = (
+    current.coal_presence?.abnormal_station_numbers || []
+  ).join(", ");
   renderModules(current.modules, payload.module_status);
   markSettingsSaved();
   renderImages();
@@ -811,8 +814,30 @@ function currentSettingsPatch() {
     digital_meter: {
       minimum_frame_confidence: Number(byId("meter-confidence").value),
     },
+    coal_presence: {
+      abnormal_station_numbers: parseStationNumberList(
+        byId("coal-abnormal-stations").value,
+      ),
+    },
     modules,
   };
+}
+
+function parseStationNumberList(rawValue) {
+  const text = String(rawValue || "").trim();
+  if (!text) return [];
+  const tokens = text.split(/[,，\s]+/).filter(Boolean);
+  const numbers = tokens.map((token) => {
+    if (!/^\d+$/.test(token)) {
+      throw new Error(`煤堆异常编号“${token}”不是有效数字`);
+    }
+    const value = Number(token);
+    if (!Number.isInteger(value) || value < 1 || value > 16) {
+      throw new Error("煤堆异常编号必须在 1–16 之间");
+    }
+    return value;
+  });
+  return [...new Set(numbers)].sort((left, right) => left - right);
 }
 
 async function loadRuntimeSettings() {
@@ -1776,6 +1801,7 @@ function bindEvents() {
       markSettingsDirty();
     });
   });
+  byId("coal-abnormal-stations").addEventListener("input", markSettingsDirty);
   byId("save-settings").addEventListener("click", saveRuntimeSettings);
   byId("reset-settings").addEventListener("click", resetRuntimeSettings);
   byId("mode-noop").addEventListener("click", () => switchInferenceMode("noop"));

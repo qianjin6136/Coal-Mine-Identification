@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping
 
+from ..station_numbers import DEFAULT_ALLOWED_STATION_NUMBERS
 from .base import ModuleContext
 from .station_number_model import (
     StationNumberRecognizer,
@@ -23,7 +24,10 @@ class StationNumberModule:
     ) -> None:
         self.config = dict(config)
         self.allowed = {
-            int(value) for value in config.get("allowed_numbers", range(1, 11))
+            int(value)
+            for value in config.get(
+                "allowed_numbers", DEFAULT_ALLOWED_STATION_NUMBERS
+            )
         }
         self.recognition_mode = str(
             config.get("recognition_mode", "capture_metadata")
