@@ -83,8 +83,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="OpenCV 相机编号或 /dev/video* 路径（默认：0）",
     )
-    parser.add_argument("--camera-width", type=positive_integer, default=1280)
-    parser.add_argument("--camera-height", type=positive_integer, default=720)
+    parser.add_argument("--camera-width", type=positive_integer, default=1920)
+    parser.add_argument("--camera-height", type=positive_integer, default=1080)
     parser.add_argument(
         "--camera-fps", type=positive_interval, default=30.0, help="请求帧率（默认：30）"
     )

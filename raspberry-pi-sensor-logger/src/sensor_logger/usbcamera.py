@@ -27,8 +27,8 @@ class UsbCamera:
     def __init__(
         self,
         device: int | str = 0,
-        width: int = 1280,
-        height: int = 720,
+        width: int = 1920,
+        height: int = 1080,
         fps: float = 30.0,
         quality: int = 95,
     ) -> None:

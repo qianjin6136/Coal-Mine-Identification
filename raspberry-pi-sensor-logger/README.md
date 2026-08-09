@@ -141,8 +141,8 @@ cd ~/sensor-reader
 | `--camera-interval` | `2` 秒 | USB 相机拍照周期 |
 | `--serial-port` | `/dev/serial0` | 气体模组串口 |
 | `--camera-device` | `0` | OpenCV 编号，也可写 `/dev/video0` |
-| `--camera-width` | `1280` | 请求宽度 |
-| `--camera-height` | `720` | 请求高度 |
+| `--camera-width` | `1920` | 请求宽度 |
+| `--camera-height` | `1080` | 请求高度 |
 | `--camera-fps` | `30` | 请求帧率 |
 | `--camera-quality` | `95` | JPEG 质量，1～100 |
 | `--data-dir` | `data` | 数据目录，可使用绝对路径 |
