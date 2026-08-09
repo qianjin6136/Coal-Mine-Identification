@@ -228,9 +228,11 @@ class ThermalImageWriter:
             flattened() if callable(flattened) else smooth_positions.getdata()
         )
         heatmap.putdata([thermal_color(float(position)) for position in position_data])
+        # 传感器安装方向与成图方向相差 90°；只旋转热图，保留标题文字水平可读。
+        heatmap = heatmap.transpose(Image.Transpose.ROTATE_270)
 
         output = Image.new(
-            "RGB", (OUTPUT_WIDTH, HEADER_HEIGHT + OUTPUT_HEIGHT), "#101820"
+            "RGB", (heatmap.width, HEADER_HEIGHT + heatmap.height), "#101820"
         )
         output.paste(heatmap, (0, HEADER_HEIGHT))
         draw = ImageDraw.Draw(output)
