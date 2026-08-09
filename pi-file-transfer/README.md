@@ -7,7 +7,7 @@
 - `data/`：树莓派已经采集的数据；
 - `logs/`：运行日志；
 - `.venv/`：必须在树莓派上按 ARM 环境重新创建；
-- `go2_inspection/`：这是 Ubuntu 上位机程序，不在树莓派运行。
+- `../go2-inspection/`：这是 Ubuntu 上位机程序，不在树莓派运行。
 
 ## 使用前准备
 

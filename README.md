@@ -5,7 +5,7 @@
 上位机正式部署目标为 Ubuntu 22.04、Python 3.12 和 NVIDIA GeForce RTX 4060。
 
 > **不要把整个仓库都当作树莓派程序运行。** 树莓派只运行
-> `raspberry-pi-sensor-logger`；`go2_inspection` 是上位机程序。树莓派端的完整安装、
+> `raspberry-pi-sensor-logger`；`go2-inspection` 是上位机程序。树莓派端的完整安装、
 > 参数与逐项排错说明见[树莓派采集端部署与使用手册](raspberry-pi-sensor-logger/README.md)。
 
 ## 最新赛项范围
@@ -19,7 +19,7 @@
 或标定，工作台与报告必须显示“待样本/不可用”，不能用“未检出”代替正常。现有
 1～10 编号牌只用于托辊位置关联，不作为第 7 项巡检标牌计分。机器人自主运行、泥泞/
 浅水/斜坡通过、夜视遥控与位姿、自动返航、粉尘喷淋和跟随能力不在本仓库实现范围。
-完整逐项矩阵见[最新赛项对齐矩阵](go2_inspection/docs/最新赛项对齐矩阵.md)。
+完整逐项矩阵见[最新赛项对齐矩阵](go2-inspection/docs/最新赛项对齐矩阵.md)。
 
 ## 项目结构
 
@@ -27,7 +27,7 @@
 Coal Mine Identification/
 ├── README.md
 ├── raspberry-pi-sensor-logger/   # 树莓派气体、红外和 USB 相机采集
-└── go2_inspection/               # 上位机识别、训练、结果与样本
+└── go2-inspection/               # 上位机识别、训练、结果与样本
     ├── app/
     ├── configs/
     ├── scripts/
@@ -185,7 +185,7 @@ udisksctl unmount -b /dev/sda1
 正式目标仍是 Ubuntu 22.04 / RTX 4060；安装脚本同时支持 Ubuntu 20.04 和 24.04。
 Ubuntu 24.04 直接使用系统 Python 3.12，Ubuntu 20.04/22.04 没有可用的系统
 Python 3.12 时才会把经过 SHA-256 校验的 CPython 3.12.13 编译到项目目录。
-使用普通登录用户进入 `go2_inspection` 后执行，不要在整个命令前加 `sudo`：
+使用普通登录用户进入 `go2-inspection` 后执行，不要在整个命令前加 `sudo`：
 
 ```bash
 bash scripts/install_ubuntu.sh --profile gpu-4060
@@ -197,16 +197,18 @@ RTX 4060 设备名称。如果复制来的 `.venv` 属于 Windows、其他机器
 可加 `--recreate-venv`；旧环境会备份而不是删除。完整步骤和 Python 安装排错见
 Ubuntu 部署指南。
 
-Windows 可继续作为开发和现场调试环境。进入 `go2_inspection`，重新创建项目自己的
-虚拟环境；整理副本不附带 `.venv`：
+Windows 可继续作为开发和现场调试环境。必须先进入 `go2-inspection`，再创建项目自己的
+虚拟环境；新克隆的源码不附带 `.venv`：
 
 ```powershell
-cd "E:\视觉识别\Coal Mine Identification\go2_inspection"
+cd "C:\Users\qianjin\PycharmProjects\Coal-Mine-Identification-main\go2-inspection"
 py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+从 GitHub 克隆、安装 RTX 2050 CUDA 依赖、验证和排错的完整步骤见
+[Windows 11 环境搭建指南](go2-inspection/docs/windows11系统环境搭建.md)。
 
 启动服务：
 
@@ -226,7 +228,7 @@ python -m pip install -r requirements.txt
 `visible` 直接复制到：
 
 ```text
-go2_inspection/dataset_inbox/
+go2-inspection/dataset_inbox/
 ├── gas/
 ├── thermal/
 └── visible/
@@ -266,11 +268,11 @@ go2_inspection/dataset_inbox/
 
 更详细的部署、标注和训练说明见：
 
-- [源码运行与工作台使用说明](go2_inspection/docs/源码运行与工作台使用说明.md)
-- [部署与安装指南](go2_inspection/docs/部署与安装指南.md)
-- [Ubuntu20.04与22.04部署指南](go2_inspection/docs/Ubuntu20.04与22.04部署指南.md)
-- [标注规范](go2_inspection/docs/标注规范.md)
-- [编号牌YOLO数据集与GPU训练](go2_inspection/docs/编号牌YOLO数据集与GPU训练.md)
+- [源码运行与工作台使用说明](go2-inspection/docs/源码运行与工作台使用说明.md)
+- [部署与安装指南](go2-inspection/docs/部署与安装指南.md)
+- [Ubuntu20.04与22.04部署指南](go2-inspection/docs/Ubuntu20.04与22.04部署指南.md)
+- [标注规范](go2-inspection/docs/标注规范.md)
+- [编号牌YOLO数据集与GPU训练](go2-inspection/docs/编号牌YOLO数据集与GPU训练.md)
 
 ## 测试
 
@@ -285,7 +287,7 @@ cd raspberry-pi-sensor-logger
 上位机端：
 
 ```powershell
-cd go2_inspection
+cd go2-inspection
 python -m unittest discover -s tests -v
 ```
 

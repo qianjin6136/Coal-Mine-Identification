@@ -37,14 +37,14 @@ Ubuntu 20.04 已进入扩展安全维护阶段。生产机器应启用 Ubuntu Pr
 将项目复制到 Ubuntu 后进入源码目录：
 
 ```bash
-cd /opt/coal-mine-identification/go2_inspection
+cd /opt/coal-mine-identification/go2-inspection
 ```
 
 安装脚本必须由普通登录用户运行，并要求该用户可写项目目录。若项目是通过 `sudo`
 复制到 `/opt`、当前用户没有写权限，先执行一次（路径按实际情况修改）：
 
 ```bash
-sudo chown -R "$(id -un):$(id -gn)" /opt/coal-mine-identification/go2_inspection
+sudo chown -R "$(id -un):$(id -gn)" /opt/coal-mine-identification/go2-inspection
 ```
 
 不要使用 `sudo bash scripts/install_ubuntu.sh`，否则生成的 `.python`、`.venv` 和运行
@@ -257,7 +257,7 @@ sudo ufw allow from 192.168.1.0/24 to any port 8000 proto tcp
 完整日志：
 
 ```bash
-cd /opt/coal-mine-identification/go2_inspection
+cd /opt/coal-mine-identification/go2-inspection
 mkdir -p runtime_data/logs
 set -o pipefail
 bash scripts/install_ubuntu.sh --profile runtime 2>&1 \

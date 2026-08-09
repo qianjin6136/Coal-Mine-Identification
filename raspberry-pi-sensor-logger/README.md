@@ -6,7 +6,7 @@
 - 4MZ-HH4 四合一气体模组（UART/Modbus RTU，9600 8N1）；
 - 普通 USB UVC 彩色相机（V4L2，默认 `/dev/video0`）。
 
-程序把数据写入本机 `data/`，巡检完成后再通过 U 盘交给 `go2_inspection` 上位机处理。树莓派端不运行 YOLO 训练、CUDA 推理或上位机 Web 服务。
+程序把数据写入本机 `data/`，巡检完成后再通过 U 盘交给 `go2-inspection` 上位机处理。树莓派端不运行 YOLO 训练、CUDA 推理或上位机 Web 服务。
 
 ## 1. 推荐环境
 
@@ -70,7 +70,7 @@ scp -r ".\raspberry-pi-sensor-logger" pi@raspberrypi.local:~/sensor-reader
 scp -r ".\raspberry-pi-sensor-logger" pi@192.168.1.50:~/sensor-reader
 ```
 
-不要把 `go2_inspection` 当作树莓派采集程序。它面向带 NVIDIA GPU 的上位机。也不应复制 Windows 的 `.venv` 作为树莓派运行环境；不同操作系统和 CPU 架构的虚拟环境不能通用。
+不要把 `go2-inspection` 当作树莓派采集程序。它面向带 NVIDIA GPU 的上位机。也不应复制 Windows 的 `.venv` 作为树莓派运行环境；不同操作系统和 CPU 架构的虚拟环境不能通用。
 
 ## 4. 一键安装
 
