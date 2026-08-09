@@ -1,15 +1,40 @@
+# Runtime artifacts (DB, datasets, runs, logs, generated outputs)
+/runtime_data/*
+!/runtime_data/.gitkeep
+
+# Training / validation sample images (large local assets)
+/sample/
+
+# Unit / integration tests (keep local only)
+/tests/
+
+# Ultralytics / detector caches under data/
+/data/
+
+# Import inbox contents (keep README only)
+/dataset_inbox/*
+!/dataset_inbox/README.md
+
+# Model weights under models/ (keep placeholders)
+/models/*
+!/models/.gitkeep
+!/models/base/
+/models/base/*
+!/models/base/.gitkeep
+
+# Local virtualenv / project-built CPython if created inside this package
+.venv/
+venv/
+.python/
+
+# Python / test caches
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.venv/
-.python/
-build/
-dist/
-*.egg-info/
-data/incoming/
-data/processed/
-data/evidence/
-data/database/
-models/*.pt
-models/*.onnx
-models/*.engine
+.mypy_cache/
+.ruff_cache/
+
+# Generated contact sheets / reports dropped in package root
+*.png
+*.jpg
+*.jpeg

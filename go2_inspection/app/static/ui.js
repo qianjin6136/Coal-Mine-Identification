@@ -1,11 +1,10 @@
 "use strict";
 
 const MODULE_LABELS = {
-  tool_and_safety_sign: "工具 / 安全标牌",
-  coal_presence: "煤堆检测",
-  station_number: "工位编号",
-  digital_meter: "数字表",
-  analog_meter: "指针表",
+  coal_presence: "堆煤检测（待现场模型）",
+  station_number: "编号位置关联（内部）",
+  digital_meter: "变电硐室 LED 仪表",
+  analog_meter: "水泵三表（待样本）",
 };
 
 const STATUS_LABELS = {
@@ -16,6 +15,7 @@ const STATUS_LABELS = {
 
 const BATCH_STATUS_LABELS = {
   discovered: "待导入",
+  awaiting_detection_confirmation: "等待检测确认",
   queued: "等待处理",
   running: "正在处理",
   completed: "处理完成",
@@ -46,12 +46,13 @@ const REASON_LABELS = {
   invalid_station_marker_bbox: "YOLO 编号牌目标框无效",
   no_confirmed_frame_readings: "没有获得可信的数字表读数",
   coal_detector_not_configured: "煤堆检测模型未配置",
+  coal_field_model_not_trained: "堆煤现场模型尚未训练",
   normal_and_abnormal_reference_images_are_not_available: "缺少正常与异常参考图",
-  final_class_list_is_not_frozen: "最终类别清单尚未冻结",
   "normal and abnormal reference images are not available": "缺少正常与异常参考图",
-  "final class list is not frozen": "最终类别清单尚未冻结",
   disabled_by_configuration: "已在配置中停用",
 };
+
+const RETIRED_OBJECT_TYPES = new Set(["tool", "safety_sign"]);
 
 const state = {
   files: [],
@@ -180,7 +181,7 @@ function renderOfflineBatches() {
   if (!state.offlineBatches.length) {
     const empty = document.createElement("div");
     empty.className = "batch-empty";
-    empty.textContent = "未发现 inspection-export-* 批次，请先把 U 盘目录完整复制到收件箱。";
+    empty.textContent = "未发现离线数据，请把 U 盘根目录的 gas、thermal、visible 复制到收件箱。";
     list.appendChild(empty);
     return;
   }
@@ -209,7 +210,7 @@ function offlineBatchCard(batch) {
     batchMetric("可见光抓拍", `${finished} / ${batch.capture_total || 0}`,
       `${batch.capture_failed || 0} 个失败`),
     batchMetric("气体记录", String(batch.gas_row_count || 0), "已归档，待模块分析"),
-    batchMetric("红外热像", String(batch.thermal_frame_count || 0), "已归档，待模块分析"),
+    batchMetric("红外热像", String(batch.thermal_frame_count || 0), "上位机按最高温 > 65℃ 判定"),
   );
   card.appendChild(metrics);
 
@@ -264,13 +265,34 @@ function offlineBatchCard(batch) {
     results.addEventListener("click", () => showBatchResults(batch.batch_id));
     actions.appendChild(results);
   }
+  if (batch.report_available) {
+    const report = document.createElement("a");
+    report.className = "button button-quiet compact";
+    report.href = `/api/v1/offline-batches/${encodeURIComponent(batch.batch_id)}/report.docx`;
+    report.download = "";
+    report.textContent = "下载Word报告";
+    actions.appendChild(report);
+  }
   const acting = state.batchActions.has(batch.batch_id);
   if (batch.status === "discovered") {
-    actions.appendChild(batchActionButton(batch, "import", "导入并识别", acting));
-  } else if (
-    batch.status === "failed"
-    || Number(batch.capture_failed || 0) > 0
-    || batch.sensor_status === "failed"
+    actions.appendChild(batchActionButton(batch, "import", "导入并预检", acting));
+  } else if (batch.can_start_detection) {
+    actions.appendChild(batchActionButton(
+      batch, "confirm-detection", "确认并开始检测", acting,
+    ));
+  }
+  if (batch.can_confirm_report) {
+    actions.appendChild(batchActionButton(
+      batch, "confirm-report", "确认结果并开放报告", acting,
+    ));
+  }
+  if (
+    ["completed", "completed_with_errors", "failed"].includes(batch.status)
+    && (
+      batch.status === "failed"
+      || Number(batch.capture_failed || 0) > 0
+      || batch.sensor_status === "failed"
+    )
   ) {
     actions.appendChild(batchActionButton(batch, "retry", "重试失败项", acting));
   }
@@ -292,7 +314,8 @@ function batchMetric(labelText, valueText, noteText) {
 }
 
 function batchProgressText(batch) {
-  if (batch.status === "discovered") return "等待开始导入";
+  if (batch.status === "discovered") return "等待导入并执行预检";
+  if (batch.status === "awaiting_detection_confirmation") return "预检完成，等待人工确认检测";
   if (batch.status === "queued") return "已进入后台队列";
   if (batch.status === "running") return "后台逐包识别中";
   if (batch.status === "completed") return "所有有效抓拍处理完成";
@@ -302,7 +325,7 @@ function batchProgressText(batch) {
 
 function batchActionButton(batch, action, text, acting) {
   const button = document.createElement("button");
-  button.className = action === "import"
+  button.className = ["import", "confirm-detection", "confirm-report"].includes(action)
     ? "button button-primary compact"
     : "button button-warning compact";
   button.type = "button";
@@ -314,6 +337,12 @@ function batchActionButton(batch, action, text, acting) {
 
 async function performBatchAction(batchId, action) {
   if (state.batchActions.has(batchId)) return;
+  const confirmationMessages = {
+    "confirm-detection": "确认开始检测这个批次吗？确认后后台才会执行视觉识别。",
+    "confirm-report": "确认当前结果可以用于生成报告吗？后续修正或重跑会重新锁定报告。",
+    retry: "确认重新预检失败项吗？重试后仍需再次确认才会开始检测。",
+  };
+  if (confirmationMessages[action] && !window.confirm(confirmationMessages[action])) return;
   state.batchActions.add(batchId);
   renderOfflineBatches();
   try {
@@ -321,7 +350,13 @@ async function performBatchAction(batchId, action) {
       `/api/v1/offline-batches/${encodeURIComponent(batchId)}/${action}`,
       {method: "POST"},
     );
-    showToast(action === "import" ? "批次已进入后台队列" : "失败项已重新排队");
+    const successMessages = {
+      import: "批次预检完成，请确认后开始检测",
+      "confirm-detection": "已确认，批次进入检测队列",
+      "confirm-report": "结果已确认，现在可以下载报告",
+      retry: "失败项已准备完成，请再次确认后开始检测",
+    };
+    showToast(successMessages[action] || "批次状态已更新");
   } catch (error) {
     showToast(error.message, true);
   } finally {
@@ -1138,7 +1173,10 @@ async function openDetail(captureId) {
     const capture = await apiFetch(`/api/v1/results/${encodeURIComponent(captureId)}`);
     if (state.selectedCaptureId !== captureId) return;
     state.selectedCapture = capture;
-    state.correctedObjects = structuredClone((capture.result && capture.result.objects) || []);
+    state.correctedObjects = structuredClone(
+      ((capture.result && capture.result.objects) || [])
+        .filter((item) => !RETIRED_OBJECT_TYPES.has(String(item.type || "")))
+    );
     renderDetail();
   } catch (error) {
     byId("detail-content").replaceChildren();

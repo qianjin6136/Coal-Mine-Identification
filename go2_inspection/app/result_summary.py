@@ -4,25 +4,32 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from .runtime_settings import RETIRED_MODULE_IDS
+
 
 MODULE_NAMES = {
-    "tool_and_safety_sign": "工具 / 安全标牌",
-    "coal_presence": "煤堆检测",
-    "station_number": "工位编号",
-    "digital_meter": "数字表",
-    "analog_meter": "指针表",
+    "coal_presence": "堆煤检测",
+    "foreign_object": "皮带异物/彩布",
+    "station_number": "编号位置关联（内部）",
+    "digital_meter": "变电硐室 LED 仪表",
+    "indicator_lights": "红绿指示灯",
+    "analog_meter": "水泵指针表（检出）",
 }
+
+# 只在读取历史结果时过滤；不会改写原始识别 JSON。
+RETIRED_OBJECT_TYPES = {"tool", "safety_sign"}
 
 _PRIMARY_PRIORITY = {
     "station_number": 0,
     "digital_meter": 1,
-    "analog_meter": 2,
-    "coal_presence": 3,
-    "tool_and_safety_sign": 4,
-    "manual_review": 5,
-    "yolo": 6,
-    "json_replay": 7,
-    "detector": 8,
+    "indicator_lights": 2,
+    "analog_meter": 3,
+    "coal_presence": 4,
+    "foreign_object": 5,
+    "manual_review": 6,
+    "yolo": 7,
+    "json_replay": 8,
+    "detector": 9,
 }
 
 
@@ -53,6 +60,8 @@ def build_recognition_summary(
         for index, raw_object in enumerate(raw_objects):
             if not isinstance(raw_object, Mapping):
                 continue
+            if str(raw_object.get("type") or "") in RETIRED_OBJECT_TYPES:
+                continue
             label = str(
                 raw_object.get("class_cn")
                 or raw_object.get("class")
@@ -81,6 +90,8 @@ def build_recognition_summary(
     raw_modules = result.get("modules")
     if isinstance(raw_modules, Mapping):
         for module_id, raw_module in raw_modules.items():
+            if str(module_id) in RETIRED_MODULE_IDS:
+                continue
             if not isinstance(raw_module, Mapping):
                 continue
             raw_status = str(raw_module.get("status") or "unknown")
@@ -152,18 +163,22 @@ def _module_value(
     if module_id == "coal_presence":
         present = result.get("present")
         return present, "检测到煤堆" if present else "未检测到煤堆"
-    if module_id == "tool_and_safety_sign":
-        objects = result.get("objects")
-        labels = [
-            str(item.get("class_cn") or item.get("class") or item.get("type"))
-            for item in objects or []
-            if isinstance(item, Mapping)
-        ]
-        return labels, "、".join(labels) if labels else "未检测到工具 / 安全标牌"
     if module_id == "analog_meter":
         meters = result.get("meters")
         count = len(meters) if isinstance(meters, list) else 0
         return count, f"识别到 {count} 个指针表" if count else "未检测到指针表"
+    if module_id == "foreign_object":
+        present = result.get("present")
+        return present, "检测到异物/彩布" if present else "未检测到异物/彩布"
+    if module_id == "indicator_lights":
+        red = result.get("red") if isinstance(result.get("red"), Mapping) else {}
+        green = result.get("green") if isinstance(result.get("green"), Mapping) else {}
+        red_on = red.get("on")
+        green_on = green.get("on")
+        display = (
+            f"红{'亮' if red_on else '灭'}/绿{'亮' if green_on else '灭'}"
+        )
+        return {"red": red_on, "green": green_on}, display
     for field in ("raw_text", "number", "value", "present"):
         if result.get(field) is not None:
             value = result[field]
