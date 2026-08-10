@@ -21,11 +21,21 @@ class GasReading:
 
 
 @dataclass(frozen=True)
-class SampleResult:
-    """一次完整采样尝试产生的文件和错误。"""
+class GasSampleResult:
+    """一次独立气体采样产生的文件和错误。"""
 
     sample_id: int
     timestamp: datetime
     csv_path: Path
-    png_path: Path | None
+    errors: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ImagePairResult:
+    """一次共享时间戳的热像与可见光采集结果。"""
+
+    sample_id: int
+    timestamp: datetime
+    thermal_path: Path | None
+    visible_path: Path | None
     errors: tuple[str, ...] = ()

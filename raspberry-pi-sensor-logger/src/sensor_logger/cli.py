@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Sequence
 
 from sensor_logger.gas import FourGasReader
-from sensor_logger.service import SensorLogger, run_periodic
+from sensor_logger.service import GasLogger, ImagePairLogger, run_periodic
 from sensor_logger.storage import GasCsvWriter
 from sensor_logger.thermal import Mlx90640Camera, ThermalImageWriter
 from sensor_logger.usbcamera import UsbCamera, VisibleCameraLogger, VisiblePackageWriter
@@ -55,16 +55,18 @@ def build_parser() -> argparse.ArgumentParser:
         description="树莓派气体、红外热像与 USB 可见光采集器"
     )
     parser.add_argument(
+        "--gas-interval",
         "--interval",
+        dest="gas_interval",
         type=positive_interval,
-        default=2.0,
-        help="气体和红外热像采样间隔秒数（默认：2）",
+        default=5.0,
+        help="气体采样间隔秒数（默认：5；--interval 为兼容别名）",
     )
     parser.add_argument(
         "--camera-interval",
         type=positive_interval,
-        default=2.0,
-        help="USB 相机拍照间隔秒数（默认：2）",
+        default=1.0,
+        help="热像与 USB 相机同步拍照间隔秒数（默认：1）",
     )
     parser.add_argument(
         "--serial-port",
@@ -213,7 +215,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     serial_port = None
     thermal_camera = None
     visible_logger = None
-    visible_thread: threading.Thread | None = None
+    gas_thread: threading.Thread | None = None
     stop_event = threading.Event()
     worker_errors: list[BaseException] = []
 
@@ -263,80 +265,85 @@ def main(argv: Sequence[str] | None = None) -> int:
             LOGGER.error("硬件完整性检查失败，因 --require-all-hardware 退出")
             return 1
 
-        sensor_logger = SensorLogger(
+        gas_logger = GasLogger(
             gas_reader=gas_reader,
-            camera=thermal_reader,
             csv_writer=GasCsvWriter(args.data_dir),
+        )
+        image_pair_logger = ImagePairLogger(
+            camera=thermal_reader,
             image_writer=ThermalImageWriter(args.data_dir),
+            visible_logger=visible_logger,
         )
 
-        def capture_sensors(sample_id: int, timestamp: datetime):
-            result = sensor_logger.capture(sample_id, timestamp)
+        def capture_gas(sample_id: int, timestamp: datetime):
+            result = gas_logger.capture(sample_id, timestamp)
             if result.errors:
                 LOGGER.warning(
-                    "第 %06d 组传感器数据已保存，但存在错误：%s",
+                    "第 %06d 组气体数据已保存，但存在错误：%s",
                     sample_id,
                     ";".join(result.errors),
                 )
             else:
-                LOGGER.info(
-                    "第 %06d 组传感器数据完成：%s；%s",
+                LOGGER.info("第 %06d 组气体数据完成：%s", sample_id, result.csv_path)
+            return result
+
+        def capture_images(sample_id: int, timestamp: datetime):
+            result = image_pair_logger.capture(sample_id, timestamp)
+            if result.errors:
+                LOGGER.warning(
+                    "第 %06d 组图像已部分保存，但存在错误：%s",
                     sample_id,
-                    result.csv_path,
-                    result.png_path,
+                    "; ".join(result.errors),
+                )
+            else:
+                LOGGER.info(
+                    "第 %06d 组热像与可见光完成：%s；%s",
+                    sample_id,
+                    result.thermal_path,
+                    result.visible_path,
                 )
             return result
 
-        def capture_visible(_sample_id: int, timestamp: datetime):
-            assert visible_logger is not None
-            result = visible_logger.capture(timestamp)
-            if result.errors:
-                LOGGER.warning("%s", "; ".join(result.errors))
-            else:
-                LOGGER.info("可见光拍照完成：%s", result.package_path)
-            return result
-
         if args.once:
-            timestamp = datetime.now().astimezone()
-            sensor_result = capture_sensors(1, timestamp)
-            visible_result = capture_visible(1, timestamp)
-            if sensor_result.errors or visible_result.errors:
+            gas_result = capture_gas(1, datetime.now().astimezone())
+            image_result = capture_images(1, datetime.now().astimezone())
+            if gas_result.errors or image_result.errors:
                 LOGGER.error("单次硬件测试未全部通过，请查看上方错误和日志")
                 return 1
         else:
             LOGGER.info(
-                "开始连续采集：传感器 %.1f 秒，相机拍照 %.1f 秒；按 Ctrl+C 停止",
-                args.interval,
+                "开始连续采集：气体 %.1f 秒，热像与可见光 %.1f 秒；按 Ctrl+C 停止",
+                args.gas_interval,
                 args.camera_interval,
             )
 
-            def visible_worker() -> None:
+            def gas_worker() -> None:
                 try:
                     run_periodic(
-                        capture_visible,
-                        interval=args.camera_interval,
+                        capture_gas,
+                        interval=args.gas_interval,
                         stop_event=stop_event,
                     )
                 except BaseException as error:
                     worker_errors.append(error)
-                    LOGGER.exception("可见光采集线程异常退出")
+                    LOGGER.exception("气体采集线程异常退出")
                     stop_event.set()
 
-            visible_thread = threading.Thread(
-                target=visible_worker,
-                name="visible-camera",
+            gas_thread = threading.Thread(
+                target=gas_worker,
+                name="gas-sensor",
                 daemon=True,
             )
-            visible_thread.start()
+            gas_thread.start()
 
             run_periodic(
-                capture_sensors,
-                interval=args.interval,
+                capture_images,
+                interval=args.camera_interval,
                 stop_event=stop_event,
             )
 
             if worker_errors:
-                raise RuntimeError("可见光采集线程异常退出") from worker_errors[0]
+                raise RuntimeError("气体采集线程异常退出") from worker_errors[0]
         return 0
 
     except KeyboardInterrupt:
@@ -347,10 +354,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     finally:
         stop_event.set()
-        if visible_thread is not None:
-            visible_thread.join(timeout=5.0)
-            if visible_thread.is_alive():
-                LOGGER.error("可见光采集线程未在 5 秒内退出")
+        if gas_thread is not None:
+            gas_thread.join(timeout=5.0)
+            if gas_thread.is_alive():
+                LOGGER.error("气体采集线程未在 5 秒内退出")
         _close_resource(visible_logger, "USB 相机")
         _close_resource(thermal_camera, "MLX90640")
         _close_resource(serial_port, "气体串口")

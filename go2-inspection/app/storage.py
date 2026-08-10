@@ -178,6 +178,7 @@ class CaptureRepository:
                 CREATE TABLE IF NOT EXISTS sensor_samples (
                     batch_id TEXT NOT NULL,
                     sample_key TEXT NOT NULL,
+                    sample_type TEXT,
                     captured_at TEXT NOT NULL,
                     sample_id TEXT NOT NULL,
                     ch4_value REAL,
@@ -200,6 +201,7 @@ class CaptureRepository:
                     thermal_maximum_c REAL,
                     thermal_average_c REAL,
                     thermal_metadata_status TEXT,
+                    visible_capture_id TEXT,
                     warning TEXT,
                     PRIMARY KEY(batch_id, sample_key),
                     FOREIGN KEY(batch_id) REFERENCES offline_batches(batch_id)
@@ -233,6 +235,8 @@ class CaptureRepository:
                 ("thermal_maximum_c", "REAL"),
                 ("thermal_average_c", "REAL"),
                 ("thermal_metadata_status", "TEXT"),
+                ("sample_type", "TEXT"),
+                ("visible_capture_id", "TEXT"),
             ):
                 self._ensure_column(
                     connection,
@@ -240,6 +244,10 @@ class CaptureRepository:
                     column,
                     declaration,
                 )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sensor_samples_visible "
+                "ON sensor_samples(batch_id, visible_capture_id)"
+            )
             self._ensure_column(
                 connection,
                 "offline_batches",
@@ -1138,14 +1146,15 @@ class CaptureRepository:
         diagnostics: Sequence[dict[str, Any]],
     ) -> None:
         columns = (
-            "batch_id", "sample_key", "captured_at", "sample_id",
+            "batch_id", "sample_key", "sample_type", "captured_at", "sample_id",
             "ch4_value", "ch4_unit", "ch4_status",
             "o2_value", "o2_unit", "o2_status",
             "co_value", "co_unit", "co_status",
             "h2s_value", "h2s_unit", "h2s_status",
             "gas_error", "raw_row_json", "thermal_stored_path",
             "thermal_sha256", "thermal_minimum_c", "thermal_maximum_c",
-            "thermal_average_c", "thermal_metadata_status", "warning",
+            "thermal_average_c", "thermal_metadata_status",
+            "visible_capture_id", "warning",
         )
         with self._connection() as connection:
             connection.execute(
