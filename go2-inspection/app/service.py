@@ -12,6 +12,7 @@ from .pipeline import InspectionPipeline
 from .reporting import build_batch_report, render_report_docx
 from .result_summary import build_recognition_summary
 from .runtime_settings import RuntimeSettingsManager
+from .station_numbers import is_allowed_station_number
 from .storage import CaptureRepository
 
 if TYPE_CHECKING:
@@ -111,12 +112,125 @@ class InspectionService:
     def get_offline_batch(self, batch_id: str) -> dict[str, Any]:
         if self.offline_batches is None:
             raise ValidationError("offline batch service is not configured")
-        return self.offline_batches.get_batch(batch_id)
+        return self._attach_batch_reading_context(
+            self.offline_batches.get_batch(batch_id)
+        )
+
+    def update_offline_batch_readings(
+        self, batch_id: str, payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        if not isinstance(payload, Mapping):
+            raise ValidationError("manual readings payload must be an object")
+        allowed = {"substation", "pump_room"}
+        if set(payload) - allowed:
+            raise ValidationError("manual readings contain unknown sections")
+        substation = payload.get("substation") or {}
+        pump_room = payload.get("pump_room") or {}
+        if not isinstance(substation, Mapping) or not isinstance(pump_room, Mapping):
+            raise ValidationError("manual reading sections must be objects")
+        if set(substation) - {"digital_reading", "evidence_capture_id"}:
+            raise ValidationError("substation contains unknown fields")
+        if set(pump_room) - {"analog_readings", "evidence_capture_id"}:
+            raise ValidationError("pump_room contains unknown fields")
+        analog_values = pump_room.get("analog_readings", [None, None, None])
+        if not isinstance(analog_values, list) or len(analog_values) != 3:
+            raise ValidationError("pump_room.analog_readings must contain exactly 3 values")
+        readings = {
+            "substation": {
+                "digital_reading": self._manual_reading_text(
+                    substation.get("digital_reading")
+                ),
+                "evidence_capture_id": self._optional_identifier(
+                    substation.get("evidence_capture_id")
+                ),
+            },
+            "pump_room": {
+                "analog_readings": [
+                    self._manual_reading_text(value) for value in analog_values
+                ],
+                "evidence_capture_id": self._optional_identifier(
+                    pump_room.get("evidence_capture_id")
+                ),
+            },
+        }
+        saved = self.repository.save_offline_batch_manual_readings(batch_id, readings)
+        return self._attach_batch_reading_context(saved)
 
     def retry_offline_batch(self, batch_id: str) -> dict[str, Any]:
         if self.offline_batches is None:
             raise ValidationError("offline batch service is not configured")
         return self.offline_batches.retry_batch(batch_id)
+
+    def _attach_batch_reading_context(self, batch: dict[str, Any]) -> dict[str, Any]:
+        candidates: list[dict[str, Any]] = []
+        best_substation: tuple[float, str] | None = None
+        best_pump: tuple[float, str] | None = None
+        for item in batch.get("items") or []:
+            capture_id = item.get("capture_id")
+            if item.get("status") != "succeeded" or not capture_id:
+                continue
+            try:
+                capture = self.repository.get_capture(str(capture_id))
+            except Exception:
+                continue
+            result = capture.get("result") or {}
+            objects = result.get("objects") or []
+            sub_score = max(
+                (
+                    float(obj.get("confidence") or 0.0)
+                    for obj in objects
+                    if obj.get("type") in {"digital_meter", "indicator_red", "indicator_green"}
+                ),
+                default=0.0,
+            )
+            pump_score = max(
+                (
+                    float(obj.get("confidence") or 0.0)
+                    for obj in objects
+                    if obj.get("type") == "analog_meter"
+                ),
+                default=0.0,
+            )
+            candidates.append(
+                {
+                    "capture_id": str(capture_id),
+                    "capture_time": capture.get("capture_time"),
+                    "substation_score": round(sub_score, 6),
+                    "pump_score": round(pump_score, 6),
+                }
+            )
+            if best_substation is None or sub_score > best_substation[0]:
+                best_substation = (sub_score, str(capture_id))
+            if best_pump is None or pump_score > best_pump[0]:
+                best_pump = (pump_score, str(capture_id))
+        batch["evidence_candidates"] = candidates
+        batch["recommended_evidence"] = {
+            "substation": best_substation[1] if best_substation and best_substation[0] > 0 else None,
+            "pump_room": best_pump[1] if best_pump and best_pump[0] > 0 else None,
+        }
+        return batch
+
+    @staticmethod
+    def _manual_reading_text(value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        if len(text) > 64:
+            raise ValidationError("manual reading must be at most 64 characters")
+        return text
+
+    @staticmethod
+    def _optional_identifier(value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        if len(text) > 128:
+            raise ValidationError("capture id is too long")
+        return text
 
     def generate_offline_batch_report(self, batch_id: str) -> bytes:
         """按需生成整批巡检 Word 报告，始终采用数据库中的有效结果。"""
@@ -215,6 +329,97 @@ class InspectionService:
             reason=reason,
         )
         return self.get_capture(capture_id)
+
+    def override_station_number(
+        self,
+        capture_id: str,
+        payload: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """人工设置或恢复编号模块结果，同时重算布条编号规则。"""
+
+        existing = self.repository.get_capture(capture_id)
+        result = existing.get("result")
+        if not isinstance(result, dict):
+            raise ValidationError("capture has no result to correct")
+        operator = str(payload.get("operator", "")).strip()
+        if not operator or len(operator) > 100:
+            raise ValidationError("operator is required and must be at most 100 characters")
+        reason_value = payload.get("reason")
+        reason = str(reason_value).strip() if reason_value is not None else None
+        if reason and len(reason) > 1000:
+            raise ValidationError("reason must be at most 1000 characters")
+
+        number = payload.get("number")
+        modules = dict(result.get("modules") or {})
+        warnings = [
+            value for value in list(result.get("warnings") or [])
+            if value not in {"station_number_manually_overridden", "station_number_model_restored"}
+        ]
+        if number is None:
+            raw = existing.get("original_result")
+            if not isinstance(raw, Mapping):
+                raw = result
+            raw_modules = raw.get("modules") if isinstance(raw, Mapping) else None
+            station = (
+                dict(raw_modules.get("station_number") or {})
+                if isinstance(raw_modules, Mapping)
+                else {}
+            )
+            modules["station_number"] = station
+            warnings.append("station_number_model_restored")
+            audit_reason = reason or "恢复编号模型结果"
+        else:
+            if not is_allowed_station_number(number):
+                raise ValidationError("station number must be an integer between 1 and 16")
+            station = {
+                "enabled": True,
+                "status": "confirmed",
+                "number": int(number),
+                "confidence": 1.0,
+                "reason": "manual_station_number_override",
+                "source": "manual",
+            }
+            modules["station_number"] = station
+            warnings.append("station_number_manually_overridden")
+            audit_reason = reason or f"人工确认编号为 {int(number)}"
+
+        station_numbers = self._cloth_station_numbers(result)
+        if station.get("status") == "confirmed" and station.get("number") is not None:
+            effective_number = int(station["number"])
+            modules["cloth_rule"] = {
+                "enabled": True,
+                "status": "confirmed",
+                "present": effective_number in station_numbers,
+                "station_number": effective_number,
+                "source": "station_number_rule",
+            }
+        else:
+            modules["cloth_rule"] = {
+                "enabled": True,
+                "status": "unavailable",
+                "present": None,
+                "reason": "station_number_unreadable_for_cloth_rule",
+                "source": "station_number_rule",
+            }
+        corrected_result = {**result, "modules": modules, "warnings": warnings}
+        self.repository.invalidate_report_confirmation_for_capture(capture_id)
+        self.repository.save_correction(
+            capture_id,
+            corrected_result,
+            operator=operator,
+            reason=audit_reason,
+        )
+        return self.get_capture(capture_id)
+
+    def _cloth_station_numbers(self, result: Mapping[str, Any]) -> set[int]:
+        parameters = result.get("processing_parameters")
+        cloth = parameters.get("cloth_rule") if isinstance(parameters, Mapping) else None
+        values = cloth.get("station_numbers") if isinstance(cloth, Mapping) else None
+        if not isinstance(values, list) and self.runtime_settings is not None:
+            values = self.runtime_settings.snapshot().get("cloth_rule", {}).get(
+                "station_numbers", []
+            )
+        return {int(value) for value in values or []}
 
     def reprocess_capture(self, capture_id: str) -> dict[str, Any]:
         """使用当前模型和配置重跑既有原图，并停用旧人工修正但保留审计。"""

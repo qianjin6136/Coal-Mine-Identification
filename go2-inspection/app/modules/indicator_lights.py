@@ -28,6 +28,16 @@ class IndicatorLightsModule:
                 "green": {"on": None, "confidence": 0.0, "detections": []},
             }
 
+        detected = {
+            "red": [
+                dict(item) for item in context.objects
+                if item.get("type") == "indicator_red"
+            ],
+            "green": [
+                dict(item) for item in context.objects
+                if item.get("type") == "indicator_green"
+            ],
+        }
         frame_results = [detect_indicator_lights(path) for path in context.image_paths]
         if not frame_results:
             return {
@@ -38,10 +48,10 @@ class IndicatorLightsModule:
                 "green": {"on": None, "confidence": 0.0, "detections": []},
             }
 
-        red = _vote_color(frame_results, "red")
-        green = _vote_color(frame_results, "green")
-        status = "confirmed" if red["on"] is not None or green["on"] is not None else "unreadable"
-        return {
+        red = _vote_color(frame_results, "red", detected["red"])
+        green = _vote_color(frame_results, "green", detected["green"])
+        status = "confirmed" if red["on"] is True or green["on"] is True else "unreadable"
+        result = {
             "enabled": True,
             "status": status,
             "red": red,
@@ -49,9 +59,16 @@ class IndicatorLightsModule:
             "frames": frame_results,
             "confidence": max(red["confidence"], green["confidence"]),
         }
+        if status == "unreadable":
+            result["reason"] = "indicator_lights_not_detected"
+        return result
 
 
-def _vote_color(frames: list[dict[str, Any]], color: str) -> dict[str, Any]:
+def _vote_color(
+    frames: list[dict[str, Any]],
+    color: str,
+    model_detections: list[dict[str, Any]],
+) -> dict[str, Any]:
     on_votes = 0
     off_votes = 0
     confidences: list[float] = []
@@ -66,14 +83,22 @@ def _vote_color(frames: list[dict[str, Any]], color: str) -> dict[str, Any]:
         for detection in item.get("detections") or []:
             if isinstance(detection, Mapping):
                 detections.append(dict(detection))
-    on = on_votes >= max(1, (len(frames) + 1) // 2) and on_votes > 0
+    if model_detections:
+        on_votes = max(on_votes, 1)
+        detections = [*model_detections, *detections]
+        confidences.extend(
+            float(item.get("confidence") or 0.0) for item in model_detections
+        )
+    on = bool(model_detections) or (
+        on_votes >= max(1, (len(frames) + 1) // 2) and on_votes > 0
+    )
     # If every frame failed to see a lit lamp, report off with low confidence.
     if on_votes == 0 and off_votes == len(frames):
         on = False
     return {
         "on": on,
         "confidence": round(max(confidences) if confidences else 0.0, 4),
-        "detections": detections[:4],
+        "detections": detections[:4] if on else [],
         "on_votes": on_votes,
         "off_votes": off_votes,
     }

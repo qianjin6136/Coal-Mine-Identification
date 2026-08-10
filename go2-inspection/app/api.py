@@ -121,6 +121,18 @@ def create_app() -> FastAPI:
         except InspectionError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.patch("/api/v1/offline-batches/{batch_id}/manual-readings")
+    def update_offline_batch_readings(
+        batch_id: str,
+        payload: dict[str, object] = Body(...),
+    ) -> dict[str, object]:
+        try:
+            return service.update_offline_batch_readings(batch_id, payload)
+        except CaptureNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="offline batch not found") from exc
+        except InspectionError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.get("/api/v1/offline-batches/{batch_id}/report.docx")
     def download_offline_batch_report(batch_id: str) -> Response:
         try:
@@ -269,6 +281,18 @@ def create_app() -> FastAPI:
     ) -> dict[str, object]:
         try:
             return service.correct_capture(capture_id, correction)
+        except CaptureNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="capture not found") from exc
+        except InspectionError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.patch("/api/v1/results/{capture_id}/station-number")
+    def override_station_number(
+        capture_id: str,
+        payload: dict[str, object] = Body(...),
+    ) -> dict[str, object]:
+        try:
+            return service.override_station_number(capture_id, payload)
         except CaptureNotFoundError as exc:
             raise HTTPException(status_code=404, detail="capture not found") from exc
         except InspectionError as exc:

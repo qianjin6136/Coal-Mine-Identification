@@ -158,6 +158,7 @@ class CaptureRepository:
                     thermal_frame_count INTEGER NOT NULL DEFAULT 0,
                     warning_count INTEGER NOT NULL DEFAULT 0,
                     diagnostics_json TEXT NOT NULL DEFAULT '[]',
+                    manual_readings_json TEXT NOT NULL DEFAULT '{}',
                     detection_confirmed_at TEXT,
                     report_confirmed_at TEXT,
                     error TEXT
@@ -253,6 +254,12 @@ class CaptureRepository:
                 "offline_batches",
                 "report_confirmed_at",
                 "TEXT",
+            )
+            self._ensure_column(
+                connection,
+                "offline_batches",
+                "manual_readings_json",
+                "TEXT NOT NULL DEFAULT '{}'",
             )
             # 旧版本中的 queued/running 表示已自动进入识别。升级到确认制后，
             # 未留下确认时间的任务必须退回待确认，不能在服务启动时继续运行。
@@ -918,6 +925,13 @@ class CaptureRepository:
         except (json.JSONDecodeError, TypeError):
             result["diagnostics"] = []
             result.pop("diagnostics_json", None)
+        try:
+            result["manual_readings"] = json.loads(
+                result.pop("manual_readings_json") or "{}"
+            )
+        except (json.JSONDecodeError, TypeError):
+            result["manual_readings"] = {}
+            result.pop("manual_readings_json", None)
         total = int(result.get("capture_total") or 0)
         succeeded = int(result.get("capture_succeeded") or 0)
         failed = int(result.get("capture_failed") or 0)
@@ -940,6 +954,44 @@ class CaptureRepository:
             terminal and bool(result.get("report_confirmed_at"))
         )
         return result
+
+    def save_offline_batch_manual_readings(
+        self,
+        batch_id: str,
+        readings: dict[str, Any],
+    ) -> dict[str, Any]:
+        """保存批次人工仪表读数，并撤销已有报告确认。"""
+
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM offline_batches WHERE batch_id = ?", (batch_id,)
+            ).fetchone()
+            if row is None:
+                raise CaptureNotFoundError(batch_id)
+            for section in ("substation", "pump_room"):
+                evidence = (readings.get(section) or {}).get("evidence_capture_id")
+                if not evidence:
+                    continue
+                belongs = connection.execute(
+                    """
+                    SELECT 1 FROM batch_capture_items
+                    WHERE batch_id = ? AND capture_id = ? AND status = 'succeeded'
+                    """,
+                    (batch_id, evidence),
+                ).fetchone()
+                if belongs is None:
+                    raise ValidationError(
+                        f"{section} evidence capture does not belong to this batch"
+                    )
+            connection.execute(
+                """
+                UPDATE offline_batches
+                SET manual_readings_json = ?, report_confirmed_at = NULL
+                WHERE batch_id = ?
+                """,
+                (json.dumps(readings, ensure_ascii=False), batch_id),
+            )
+        return self.get_offline_batch(batch_id)
 
     def confirm_offline_batch_detection(self, batch_id: str) -> dict[str, Any]:
         """确认并原子地把预检批次放入后台队列；重复请求保持幂等。"""

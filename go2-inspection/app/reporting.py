@@ -53,7 +53,7 @@ STATUS_PRECEDENCE = {
 ITEM_DEFINITIONS = (
     ("roller_jam", "托辊卡死检测"),
     ("station_number", "编号识别"),
-    ("foreign_object", "皮带机异物检测"),
+    ("foreign_object", "皮带布条判定"),
     ("inspection_marker", "沿线巡检标牌"),
     ("substation_led_meter", "变电硐室 LED 仪表"),
     ("indicator_red", "红色指示灯"),
@@ -220,6 +220,7 @@ def build_batch_report(
         details.extend(_empty_capture_assessments())
     else:
         details.extend(_batch_visual_assessments(captures, details))
+    details = _apply_batch_manual_meter_readings(batch, captures, details)
     details.extend(_pending_required_assessments(details))
 
     sensor_samples = repository.sensor_samples_for_batch(batch_id)
@@ -347,6 +348,7 @@ def render_report_docx(report: BatchReport) -> bytes:
     _add_overview_section(document, report)
     _add_exception_section(document, report)
     _add_capture_detail_section(document, report)
+    _add_meter_evidence_section(document, report)
     _add_sensor_section(document, report)
     _add_quality_section(document, report)
     _add_signoff_section(document)
@@ -355,8 +357,21 @@ def render_report_docx(report: BatchReport) -> bytes:
     return output.getvalue()
 
 
-def build_prototype_report(evidence_path: str | None = None) -> BatchReport:
+def build_prototype_report(
+    evidence_path: str | Mapping[str, str | None] | None = None,
+) -> BatchReport:
     """生成同时覆盖正常、异常、需复核和待训练状态的评审样例。"""
+
+    evidence_paths = (
+        dict(evidence_path)
+        if isinstance(evidence_path, Mapping)
+        else {
+            "thermal": evidence_path,
+            "cloth": evidence_path,
+            "substation": evidence_path,
+            "pump_room": evidence_path,
+        }
+    )
 
     details = [
         Assessment(
@@ -365,12 +380,13 @@ def build_prototype_report(evidence_path: str | None = None) -> BatchReport:
             "热像最高温严格超过 45.00℃，并关联到 3 个不同编号位置",
             "thermal_demo_001",
             "2026-08-05T09:15:12+08:00", "08号区段；map (1.20, 2.40, 90.0°)",
-            evidence_path=evidence_path,
+            evidence_path=evidence_paths.get("thermal"),
         ),
         Assessment(
             "station_number", "编号识别", STATUS_NORMAL,
-            "识别为 11 号", "编号识别结果已确认",
+            "识别为 11 号", "人工确认的编号结果",
             "demo_capture_011", "2026-08-05T09:15:30+08:00", "11号区段", 0.89,
+            manually_corrected=True,
         ),
         Assessment(
             "station_number", "编号识别", STATUS_REVIEW,
@@ -379,19 +395,20 @@ def build_prototype_report(evidence_path: str | None = None) -> BatchReport:
             "编号未知（需复核）",
         ),
         Assessment(
-            "foreign_object", "皮带机异物检测", STATUS_ABNORMAL,
-            "检测到异物 1 处", "编号牌确认后检出彩色布条",
+            "foreign_object", "皮带布条判定", STATUS_ABNORMAL,
+            "编号 5 命中布条列表", "最终有效编号命中布条编号列表",
             "demo_capture_002", "2026-08-05T09:16:00+08:00", "05号区段", 0.82,
-            evidence_path=evidence_path,
+            evidence_path=evidence_paths.get("cloth"),
         ),
         Assessment(
             "inspection_marker", "沿线巡检标牌", STATUS_REVIEW,
             "待样本/不可用；已识别 0/5 个", "5 类巡检标牌现场样本尚未提供",
         ),
         Assessment(
-            "substation_led_meter", "变电硐室 LED 仪表", STATUS_NORMAL,
-            "读数 4.38", "LED 数字仪表读数已确认", "demo_capture_001",
+            "substation_led_meter", "变电硐室数字表", STATUS_NORMAL,
+            "人工读数 1342 V", "批次人工读数并绑定证据图", "demo_capture_001",
             "2026-08-05T09:15:12+08:00", "08号区段", 0.91,
+            evidence_path=evidence_paths.get("substation"), manually_corrected=True,
         ),
         Assessment(
             "indicator_red", "红色指示灯", STATUS_NORMAL,
@@ -404,10 +421,11 @@ def build_prototype_report(evidence_path: str | None = None) -> BatchReport:
             "2026-08-05T09:15:12+08:00", "变电硐室", 0.90,
         ),
         Assessment(
-            "pump_analog_meters", "水泵硐室仪表", STATUS_REVIEW,
-            "已检出 1 个指针表并附证据", "本阶段仅检出插图，读数待人工确认",
+            "pump_analog_meters", "水泵硐室指针表", STATUS_NORMAL,
+            "1号表：0.25 MPa、2号表：0.30 MPa、3号表：0.28 MPa",
+            "三项人工读数均已录入并绑定证据图",
             "demo_capture_003", "2026-08-05T09:18:00+08:00", "水泵硐室", 0.8,
-            evidence_path=evidence_path,
+            evidence_path=evidence_paths.get("pump_room"), manually_corrected=True,
         ),
     ]
     gas_summaries = [
@@ -443,7 +461,7 @@ def build_prototype_report(evidence_path: str | None = None) -> BatchReport:
         thermal_summary=thermal,
         quality_issues=[
             "5类巡检标牌现场样本尚未提供；编号牌仅用于位置关联",
-            "指针表本阶段仅检出插图，读数/刻度标定待后续完成",
+            "数字表与三项指针表读数均为批次人工录入，并保留模型检出证据图",
             "H2S 有 2 条通信超时样本，需人工复核传感器连接",
         ],
     )
@@ -472,7 +490,11 @@ def _assess_capture(capture: Mapping[str, Any]) -> list[Assessment]:
                 "编号识别",
                 STATUS_NORMAL,
                 f"识别为 {station_number} 号",
-                "编号识别结果已确认",
+                (
+                    "人工确认的编号结果"
+                    if station_module.get("source") == "manual"
+                    else "编号识别结果已确认"
+                ),
                 capture_id,
                 capture_time,
                 location,
@@ -494,37 +516,48 @@ def _assess_capture(capture: Mapping[str, Any]) -> list[Assessment]:
                 manually_corrected=manual,
             )
         )
-    foreign_module = modules.get("foreign_object") if isinstance(modules, Mapping) else None
-    foreign_objects = [
+    foreign_module = (
+        modules.get("cloth_rule") or modules.get("foreign_object")
+        if isinstance(modules, Mapping)
+        else None
+    )
+    legacy_foreign_objects = [
         item for item in objects if item.get("type") == "foreign_object"
     ]
-    if isinstance(foreign_module, Mapping) and foreign_module.get("status") == "confirmed":
-        foreign_objects = foreign_objects or [
-            item
-            for item in foreign_module.get("detections") or []
-            if isinstance(item, Mapping)
-        ]
-    if foreign_objects and (station_confirmed or manual):
+    cloth_rule = (
+        modules.get("cloth_rule")
+        if isinstance(modules, Mapping)
+        and isinstance(modules.get("cloth_rule"), Mapping)
+        else None
+    )
+    cloth_present = (
+        foreign_module.get("present")
+        if isinstance(foreign_module, Mapping)
+        else bool(legacy_foreign_objects) if legacy_foreign_objects else None
+    )
+    cloth_basis_ready = station_confirmed if cloth_rule is not None else True
+    if cloth_present is True and cloth_basis_ready:
         capture_assessments.append(
             Assessment(
-                "foreign_object", "皮带机异物检测", STATUS_ABNORMAL,
-                f"检测到异物 {len(foreign_objects)} 处",
-                "编号牌确认后检出皮带异物/彩布",
+                "foreign_object", "皮带布条判定", STATUS_ABNORMAL,
+                "检测到布条",
+                "最终有效编号命中布条编号列表",
                 capture_id, capture_time, location,
-                _max_confidence(foreign_objects), evidence, manual,
+                _as_float((foreign_module or {}).get("confidence")), evidence, manual,
             )
         )
     elif (
         isinstance(foreign_module, Mapping)
         and foreign_module.get("status") == "confirmed"
-        and foreign_module.get("present") is False
-        and (station_confirmed or manual)
+        and cloth_present is False
+        and cloth_basis_ready
     ):
         capture_assessments.append(
             Assessment(
-                "foreign_object", "皮带机异物检测", STATUS_NORMAL,
-                "未检测到异物/彩布", "编号牌确认后异物检测已运行",
-                capture_id, capture_time, location, manually_corrected=manual,
+                "foreign_object", "皮带布条判定", STATUS_NORMAL,
+                "未配置布条", "最终有效编号未命中布条编号列表",
+                capture_id, capture_time, location,
+                evidence_path=evidence, manually_corrected=manual,
             )
         )
 
@@ -548,6 +581,133 @@ def _assess_capture(capture: Mapping[str, Any]) -> list[Assessment]:
         *indicators,
         analog,
     ]
+
+
+def _apply_batch_manual_meter_readings(
+    batch: Mapping[str, Any],
+    captures: Sequence[Mapping[str, Any]],
+    details: list[Assessment],
+) -> list[Assessment]:
+    """用批次人工值替代新任务的自动读数，同时保留历史可信读数。"""
+
+    manual = batch.get("manual_readings")
+    manual = manual if isinstance(manual, Mapping) else {}
+    substation = manual.get("substation")
+    substation = substation if isinstance(substation, Mapping) else {}
+    pump = manual.get("pump_room")
+    pump = pump if isinstance(pump, Mapping) else {}
+    digital_value = _clean_text(substation.get("digital_reading"))
+    analog_values = pump.get("analog_readings")
+    analog_values = (
+        [_clean_text(value) for value in analog_values]
+        if isinstance(analog_values, list) and len(analog_values) == 3
+        else [None, None, None]
+    )
+    digital_capture = _capture_by_id(
+        captures, _clean_text(substation.get("evidence_capture_id"))
+    )
+    pump_capture = _capture_by_id(
+        captures, _clean_text(pump.get("evidence_capture_id"))
+    )
+    legacy_digital = next(
+        (
+            item for item in details
+            if item.item_id == "substation_led_meter" and item.status == STATUS_NORMAL
+        ),
+        None,
+    )
+    legacy_analog = next(
+        (
+            item for item in details
+            if item.item_id == "pump_analog_meters" and item.status == STATUS_NORMAL
+        ),
+        None,
+    )
+    kept = [
+        item for item in details
+        if item.item_id not in {"substation_led_meter", "pump_analog_meters"}
+    ]
+    if digital_value is None and legacy_digital is not None:
+        kept.append(legacy_digital)
+    else:
+        has_evidence = digital_capture is not None
+        kept.append(
+            Assessment(
+                "substation_led_meter",
+                "变电硐室数字表",
+                STATUS_NORMAL if digital_value is not None and has_evidence else STATUS_REVIEW,
+                f"人工读数 {digital_value}" if digital_value is not None else "待人工录入数字表读数",
+                (
+                    "批次人工读数并绑定证据图"
+                    if digital_value is not None and has_evidence
+                    else "需同时录入数字表读数并选择变电硐室证据图"
+                ),
+                **_assessment_capture_fields(digital_capture),
+                manually_corrected=digital_value is not None,
+            )
+        )
+    if not any(analog_values) and legacy_analog is not None:
+        kept.append(legacy_analog)
+    else:
+        completed = sum(value is not None for value in analog_values)
+        has_evidence = pump_capture is not None
+        display = "、".join(
+            f"{index + 1}号表：{value or '待录入'}"
+            for index, value in enumerate(analog_values)
+        )
+        kept.append(
+            Assessment(
+                "pump_analog_meters",
+                "水泵硐室指针表",
+                STATUS_NORMAL if completed == 3 and has_evidence else STATUS_REVIEW,
+                display,
+                (
+                    "三项人工读数均已录入并绑定证据图"
+                    if completed == 3 and has_evidence
+                    else f"已录入 {completed}/3 项；需补齐读数并选择水泵硐室证据图"
+                ),
+                **_assessment_capture_fields(pump_capture),
+                manually_corrected=completed > 0,
+            )
+        )
+    return kept
+
+
+def _capture_by_id(
+    captures: Sequence[Mapping[str, Any]], capture_id: str | None
+) -> Mapping[str, Any] | None:
+    if not capture_id:
+        return None
+    return next(
+        (item for item in captures if str(item.get("capture_id") or "") == capture_id),
+        None,
+    )
+
+
+def _assessment_capture_fields(capture: Mapping[str, Any] | None) -> dict[str, Any]:
+    if capture is None:
+        return {
+            "capture_id": None,
+            "capture_time": None,
+            "location": None,
+            "evidence_path": None,
+        }
+    result = capture.get("result") if isinstance(capture.get("result"), Mapping) else {}
+    objects = [item for item in result.get("objects") or [] if isinstance(item, Mapping)]
+    modules = result.get("modules") if isinstance(result.get("modules"), Mapping) else {}
+    return {
+        "capture_id": str(capture.get("capture_id") or ""),
+        "capture_time": str(capture.get("capture_time") or ""),
+        "location": _capture_location(capture, objects, modules),
+        "evidence_path": _capture_evidence_path(capture, result),
+    }
+
+
+def _clean_text(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
 
 
 def _digital_assessment(
@@ -658,20 +818,20 @@ def _indicator_assessments(
     ):
         color = module.get(key) if isinstance(module.get(key), Mapping) else {}
         on = color.get("on")
-        if on is None:
+        if on is not True:
             continue
         assessments.append(
             Assessment(
                 item_id,
                 label,
-                STATUS_NORMAL if on else STATUS_REVIEW,
-                f"{label}{'亮' if on else '灭'}",
+                STATUS_NORMAL,
+                f"{label}亮",
                 "HSV/亮度指示灯识别结果",
                 capture_id,
                 capture_time,
                 location,
                 _as_float(color.get("confidence")),
-                evidence if on else None,
+                evidence,
                 manual,
             )
         )
@@ -714,8 +874,8 @@ def _batch_visual_assessments(
         if station_ready:
             assessments.append(
                 Assessment(
-                    "foreign_object", "皮带机异物检测", STATUS_NORMAL,
-                    "未检测到异物/彩布", "编号牌已确认且本批未检出异物",
+                    "foreign_object", "皮带布条判定", STATUS_NORMAL,
+                    "未配置布条", "有效编号均未命中布条编号列表",
                 )
             )
     return assessments
@@ -745,9 +905,9 @@ def _pending_required_assessments(
     if "foreign_object" not in present_ids:
         pending.append(
             Assessment(
-                "foreign_object", "皮带机异物检测", STATUS_REVIEW,
-                "待编号牌确认/待检测",
-                "需在确认编号牌后由异物模块给出有/无结论",
+                "foreign_object", "皮带布条判定", STATUS_REVIEW,
+                "待编号确认",
+                "需获得有效编号后应用布条编号规则",
             )
         )
     if "indicator_red" not in present_ids:
@@ -1334,11 +1494,61 @@ def _add_capture_detail_section(document: Document, report: BatchReport) -> None
         [1700, 1300, 2300, 1000, 3060],
         status_column=3,
     )
+    cloth_evidence = [
+        item for item in visual
+        if item.item_id == "foreign_object" and item.capture_id and item.evidence_path
+    ]
+    if cloth_evidence:
+        document.add_heading("编号与布条规则证据图", level=2)
+    seen: set[str] = set()
+    for item in cloth_evidence:
+        if item.capture_id in seen:
+            continue
+        seen.add(item.capture_id)
+        document.add_paragraph(
+            f"{item.capture_id}：{item.result}；{item.basis}。"
+        ).paragraph_format.keep_with_next = True
+        try:
+            stream = _compressed_image(item.evidence_path)
+            picture = document.add_paragraph()
+            picture.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            picture.paragraph_format.space_after = Pt(8)
+            picture.add_run().add_picture(stream, width=Inches(5.8))
+        except Exception as exc:
+            document.add_paragraph(f"编号证据图无法嵌入：{exc}")
+
+
+def _add_meter_evidence_section(document: Document, report: BatchReport) -> None:
+    document.add_heading("4. 仪表读数与证据图", level=1)
+    items = [
+        item for item in report.details
+        if item.item_id in {"substation_led_meter", "pump_analog_meters"}
+    ]
+    if not items:
+        document.add_paragraph("本批次没有可用的仪表读数。")
+        return
+    for item in items:
+        document.add_heading(item.label, level=2)
+        paragraph = document.add_paragraph(
+            f"{item.result}；{item.basis}。结论：{STATUS_LABELS[item.status]}。"
+        )
+        paragraph.paragraph_format.keep_with_next = bool(item.evidence_path)
+        if not item.evidence_path:
+            document.add_paragraph("未选择可嵌入的证据图片。")
+            continue
+        try:
+            stream = _compressed_image(item.evidence_path)
+            picture = document.add_paragraph()
+            picture.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            picture.paragraph_format.space_after = Pt(8)
+            picture.add_run().add_picture(stream, width=Inches(5.8))
+        except Exception as exc:
+            document.add_paragraph(f"证据图无法嵌入：{exc}")
 
 
 def _add_sensor_section(document: Document, report: BatchReport) -> None:
-    document.add_heading("4. 传感器汇总", level=1)
-    document.add_heading("4.1 气体监测", level=2)
+    document.add_heading("5. 传感器汇总", level=1)
+    document.add_heading("5.1 气体监测", level=2)
     rows = []
     for item in report.gas_summaries:
         rows.append(
@@ -1363,7 +1573,7 @@ def _add_sensor_section(document: Document, report: BatchReport) -> None:
         status_column=5,
     )
 
-    document.add_heading("4.2 红外热像", level=2)
+    document.add_heading("5.2 红外热像", level=2)
     thermal = report.thermal_summary
     equipment_temperature = next(
         (
@@ -1396,14 +1606,15 @@ def _add_sensor_section(document: Document, report: BatchReport) -> None:
 
 
 def _add_quality_section(document: Document, report: BatchReport) -> None:
-    document.add_heading("5. 数据质量与系统状态", level=1)
+    document.add_heading("6. 数据质量与系统状态", level=1)
     issues = report.quality_issues or ["未记录额外的数据质量问题"]
     rows = [([str(index), issue], None) for index, issue in enumerate(issues, 1)]
     _add_table(document, ["序号", "问题 / 说明"], rows, [700, 8660])
 
 
 def _add_signoff_section(document: Document) -> None:
-    document.add_heading("6. 复核与签字", level=1)
+    document.add_page_break()
+    document.add_heading("7. 复核与签字", level=1)
     paragraph = document.add_paragraph(
         "复核人应重点确认所有“异常”和“需复核”项目；本报告用于实验室巡检记录，"
         "不能替代煤矿现场法定安全检测或联锁装置。"

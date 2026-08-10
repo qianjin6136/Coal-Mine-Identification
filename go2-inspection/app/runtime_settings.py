@@ -12,14 +12,14 @@ from typing import Any, Mapping
 from .errors import ConfigurationError, ValidationError
 MODULE_IDS = (
     "station_number",
-    "foreign_object",
-    "digital_meter",
     "indicator_lights",
     "analog_meter",
 )
 
-RETIRED_MODULE_IDS = {"tool_and_safety_sign", "coal_presence"}
-RETIRED_SETTING_SECTIONS = {"coal_presence"}
+RETIRED_MODULE_IDS = {
+    "tool_and_safety_sign", "coal_presence", "foreign_object", "digital_meter"
+}
+RETIRED_SETTING_SECTIONS = {"coal_presence", "digital_meter"}
 
 INFERENCE_MODES = {"noop", "gpu", "json_replay", "field_cv"}
 
@@ -118,13 +118,12 @@ class RuntimeSettingsManager:
         expected = {
             "detector": {"confidence", "mode"},
             "pipeline": {"fusion_iou"},
-            "digital_meter": {"minimum_frame_confidence"},
+            "cloth_rule": {"station_numbers"},
             "modules": set(MODULE_IDS),
         }
         if set(settings) != set(expected):
             raise ValidationError(
-                "runtime settings must contain detector, pipeline, digital_meter "
-                "and modules"
+                "runtime settings must contain detector, pipeline, cloth_rule and modules"
             )
         for section, keys in expected.items():
             value = settings.get(section)
@@ -142,7 +141,7 @@ class RuntimeSettingsManager:
         allowed = {
             "detector": {"confidence", "mode"},
             "pipeline": {"fusion_iou"},
-            "digital_meter": {"minimum_frame_confidence"},
+            "cloth_rule": {"station_numbers"},
             "modules": set(MODULE_IDS),
         }
         unknown_sections = set(patch) - set(allowed)
@@ -178,9 +177,8 @@ class RuntimeSettingsManager:
             settings["pipeline"]["fusion_iou"],
             "pipeline.fusion_iou",
         )
-        meter_confidence = _bounded_float(
-            settings["digital_meter"]["minimum_frame_confidence"],
-            "digital_meter.minimum_frame_confidence",
+        station_numbers = _station_number_list(
+            settings["cloth_rule"]["station_numbers"]
         )
         modules: dict[str, bool] = {}
         for module_id in MODULE_IDS:
@@ -194,9 +192,7 @@ class RuntimeSettingsManager:
                 "confidence": detector_confidence,
             },
             "pipeline": {"fusion_iou": fusion_iou},
-            "digital_meter": {
-                "minimum_frame_confidence": meter_confidence,
-            },
+            "cloth_rule": {"station_numbers": station_numbers},
             "modules": modules,
         }
 
@@ -210,17 +206,15 @@ def build_runtime_defaults(
 ) -> dict[str, Any]:
     """从项目默认配置提取 UI 允许调整的安全子集。"""
 
-    digital_config = module_config.get("digital_meter", {})
+    cloth_config = module_config.get("cloth_rule", {})
     return {
         "detector": {
             "mode": detector_mode,
             "confidence": detector_confidence,
         },
         "pipeline": {"fusion_iou": fusion_iou},
-        "digital_meter": {
-            "minimum_frame_confidence": float(
-                digital_config.get("minimum_frame_confidence", 0.55)
-            )
+        "cloth_rule": {
+            "station_numbers": list(cloth_config.get("station_numbers", []))
         },
         "modules": {
             module_id: bool(
@@ -248,14 +242,23 @@ def merge_module_runtime_settings(
             module = {}
             merged[module_id] = module
         module["enabled"] = bool(enabled)
-    digital = merged.setdefault("digital_meter", {})
-    if not isinstance(digital, dict):
-        digital = {}
-        merged["digital_meter"] = digital
-    digital["minimum_frame_confidence"] = runtime["digital_meter"][
-        "minimum_frame_confidence"
-    ]
+    cloth = merged.setdefault("cloth_rule", {})
+    if not isinstance(cloth, dict):
+        cloth = {}
+        merged["cloth_rule"] = cloth
+    cloth["station_numbers"] = runtime["cloth_rule"]["station_numbers"]
     return merged
+
+
+def _station_number_list(value: Any) -> list[int]:
+    if not isinstance(value, list):
+        raise ValidationError("cloth_rule.station_numbers must be a list")
+    normalized: list[int] = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, int) or not 1 <= item <= 16:
+            raise ValidationError("cloth station numbers must be integers between 1 and 16")
+        normalized.append(item)
+    return sorted(set(normalized))
 
 
 def _bounded_float(value: Any, name: str) -> float:

@@ -1,10 +1,7 @@
 {
-  "foreign_object": {
+  "cloth_rule": {
     "enabled": true,
-    "training_enabled": true,
-    "model_ready": true,
-    "allow_image_fallback": true,
-    "reason": "foreign_object_cv_fallback_enabled"
+    "station_numbers": []
   },
   "station_number": {
     "enabled": true,
@@ -17,16 +14,6 @@
     "allow_full_frame_fallback": false,
     "minimum_frame_confidence": 0.46
   },
-  "digital_meter": {
-    "enabled": true,
-    "training_enabled": true,
-    "samples_path": "configs/digital_meter_samples_v3.json",
-    "model_path": "runtime_data/models/digital_meter_templates_v3.npz",
-    "digit_counts": [3, 4],
-    "decimal_places": 2,
-    "allow_negative": true,
-    "minimum_frame_confidence": 0.55
-  },
   "indicator_lights": {
     "enabled": true,
     "training_enabled": true,
@@ -36,8 +23,7 @@
   "analog_meter": {
     "enabled": true,
     "training_enabled": true,
-    "allow_image_fallback": true,
-    "mode": "detect_only",
-    "reason": "detect_and_attach_evidence"
+    "allow_image_fallback": false,
+    "mode": "detect_only"
   }
 }

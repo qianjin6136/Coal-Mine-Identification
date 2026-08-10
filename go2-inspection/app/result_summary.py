@@ -8,9 +8,8 @@ from .runtime_settings import RETIRED_MODULE_IDS
 
 
 MODULE_NAMES = {
-    "foreign_object": "皮带异物/彩布",
-    "station_number": "编号位置关联（内部）",
-    "digital_meter": "变电硐室 LED 仪表",
+    "cloth_rule": "皮带布条编号规则",
+    "station_number": "皮带编号识别",
     "indicator_lights": "红绿指示灯",
     "analog_meter": "水泵指针表（检出）",
 }
@@ -20,10 +19,9 @@ RETIRED_OBJECT_TYPES = {"tool", "safety_sign", "coal_pile"}
 
 _PRIMARY_PRIORITY = {
     "station_number": 0,
-    "digital_meter": 1,
+    "cloth_rule": 1,
     "indicator_lights": 2,
     "analog_meter": 3,
-    "foreign_object": 4,
     "manual_review": 5,
     "yolo": 6,
     "json_replay": 7,
@@ -153,16 +151,11 @@ def _module_value(
     if module_id == "station_number":
         number = result.get("number")
         return number, f"{number} 号" if number is not None else "未识别成功"
-    if module_id == "digital_meter":
-        value = result.get("raw_text")
-        if value is None:
-            value = result.get("value")
-        return value, str(value) if value is not None else "未识别成功"
     if module_id == "analog_meter":
         meters = result.get("meters")
         count = len(meters) if isinstance(meters, list) else 0
         return count, f"识别到 {count} 个指针表" if count else "未检测到指针表"
-    if module_id == "foreign_object":
+    if module_id in {"foreign_object", "cloth_rule"}:
         present = result.get("present")
         return present, "检测到异物/彩布" if present else "未检测到异物/彩布"
     if module_id == "indicator_lights":

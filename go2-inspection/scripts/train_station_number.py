@@ -26,8 +26,6 @@ def main() -> None:
         "--model",
         type=Path,
         default=PROJECT_ROOT
-        / ".."
-        / ".."
         / "runtime_data"
         / "models"
         / "station_number_templates_v2.npz",
@@ -36,8 +34,6 @@ def main() -> None:
         "--report",
         type=Path,
         default=PROJECT_ROOT
-        / ".."
-        / ".."
         / "runtime_data"
         / "station_number"
         / "training_metrics_v2.json",

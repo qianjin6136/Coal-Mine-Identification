@@ -58,6 +58,8 @@ class InspectionPipeline:
             for detection in fuse_detections(frame_detections, self.fusion_iou)
             if detection.type != "coal_pile"
             and detection.class_id != "coal_pile"
+            and detection.type != "foreign_object"
+            and detection.class_id != "foreign_object"
         ]
         location_text = self._location_text(metadata.station_id)
         objects = [detection.to_dict(location_text) for detection in fused]
@@ -120,14 +122,16 @@ def merge_module_detections(
             if isinstance(item, dict):
                 merged.append(item)
 
-    foreign = modules.get("foreign_object") if isinstance(modules, dict) else None
-    if isinstance(foreign, dict) and foreign.get("status") == "confirmed":
-        _extend(foreign.get("detections"))
     indicators = modules.get("indicator_lights") if isinstance(modules, dict) else None
     if isinstance(indicators, dict) and indicators.get("status") == "confirmed":
         for color in ("red", "green"):
             color_result = indicators.get(color)
-            if isinstance(color_result, dict):
+            object_type = f"indicator_{color}"
+            if (
+                object_type not in existing_types
+                and isinstance(color_result, dict)
+                and color_result.get("on") is True
+            ):
                 _extend(color_result.get("detections"))
     analog = modules.get("analog_meter") if isinstance(modules, dict) else None
     if isinstance(analog, dict) and analog.get("status") == "confirmed":

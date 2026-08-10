@@ -47,7 +47,7 @@
           <div class="batch-empty">正在扫描离线数据…</div>
         </div>
         <p class="sensor-module-note">
-          气体与热像本次仅校验并归档；后续将作为现有五个视觉项目之外的独立模块分析。
+          气体与热像继续独立校验、归档并写入报告；三个视觉识别模块负责编号、变电硐室和水泵硐室证据。
         </p>
       </section>
 
@@ -157,14 +157,6 @@
                 </span>
                 <output id="fusion-iou-output">0.45</output>
                 <input id="fusion-iou" type="range" min="0" max="1" step="0.01" value="0.45">
-              </label>
-              <label class="setting-control" for="meter-confidence">
-                <span>
-                  <strong>LED 数字表单帧置信度</strong>
-                  <small>低于此值的读数视为不可读</small>
-                </span>
-                <output id="meter-confidence-output">0.55</output>
-                <input id="meter-confidence" type="range" min="0" max="1" step="0.01" value="0.55">
               </label>
             </div>
 

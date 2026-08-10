@@ -1,5 +1,29 @@
 # 树莓派传感器采集端部署与使用手册
 
+进入树莓派之后检查硬件：
+```bash
+cd /home/aabb942218/raspberry-pi-sensor-logger
+./scripts/diagnose_hardware.sh
+```
+
+启动后台服务程序：
+```bash
+sudo systemctl start sensor-logger.service
+```
+
+检查服务是否正运行当中：
+```bash
+sudo systemctl status sensor-logger.service --no-pager
+```
+
+当看到的时候 Active: active (running) 的时候，说明程序在正常运行
+
+巡检结束的时候运行
+```bash
+sudo systemctl stop sensor-logger.service
+```
+停止数据采集程序。
+
 本目录是运行在树莓派上的采集程序，负责读取：
 
 - MLX90640-D55 32×24 红外热像仪（I2C，默认地址 `0x33`）；
@@ -77,7 +101,7 @@ scp -r ".\raspberry-pi-sensor-logger" pi@192.168.1.50:~/sensor-reader
 SSH 登录树莓派后执行：
 
 ```bash
-cd ~/sensor-reader
+cd ~/raspberry-pi-sensor-logger
 chmod +x scripts/*.sh
 ./scripts/setup_raspberry_pi.sh
 sudo reboot
@@ -102,7 +126,7 @@ sudo reboot
 先运行无写入的诊断脚本：
 
 ```bash
-cd ~/sensor-reader
+cd ~/raspberry-pi-sensor-logger
 ./scripts/diagnose_hardware.sh
 ```
 
@@ -127,7 +151,7 @@ SENSOR_LOGGER_CAMERA_DEVICE=/dev/video2 ./scripts/diagnose_hardware.sh
 前台运行（Ctrl+C 安全停止）：
 
 ```bash
-cd ~/sensor-reader
+cd ~/raspberry-pi-sensor-logger
 .venv/bin/python -m sensor_logger --gas-interval 5 --camera-interval 1
 ```
 
@@ -161,7 +185,7 @@ cd ~/sensor-reader
 安装为 systemd 服务，不再要求固定用户名或固定项目路径：
 
 ```bash
-cd ~/sensor-reader
+cd ~/raspberry-pi-sensor-logger
 ./scripts/install_service.sh
 ```
 

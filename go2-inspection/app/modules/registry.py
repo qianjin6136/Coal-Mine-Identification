@@ -10,8 +10,7 @@ from ..domain import CaptureMetadata
 from ..errors import ConfigurationError
 from .analog_meter import AnalogMeterModule
 from .base import InspectionModule, ModuleContext
-from .digital_meter import DigitalMeterModule
-from .foreign_object import ForeignObjectModule
+from .cloth_rule import ClothRuleModule
 from .indicator_lights import IndicatorLightsModule
 from .station_number import StationNumberModule
 
@@ -34,19 +33,6 @@ class ModuleRegistry:
             if not enabled:
                 status = "disabled"
                 reason = str(config.get("reason", "disabled_by_configuration"))
-            elif isinstance(module, AnalogMeterModule) and config.get("reason"):
-                status = "unavailable"
-                reason = str(config["reason"])
-            elif isinstance(module, DigitalMeterModule) and module.recognizer is None:
-                status = "unavailable"
-                reason = "digital_meter_model_not_trained"
-            elif isinstance(module, ForeignObjectModule) and not config.get(
-                "model_ready", False
-            ):
-                status = "unavailable"
-                reason = str(
-                    config.get("reason") or "foreign_object_model_not_ready"
-                )
             elif isinstance(module, IndicatorLightsModule) and not config.get(
                 "model_ready", True
             ):
@@ -90,7 +76,12 @@ class ModuleRegistry:
         results: dict[str, dict[str, Any]] = {}
         for module in self.modules:
             try:
-                results[module.module_id] = module.run(context)
+                if isinstance(module, ClothRuleModule):
+                    results[module.module_id] = module.run(
+                        context, results.get("station_number")
+                    )
+                else:
+                    results[module.module_id] = module.run(context)
             except Exception as exc:
                 # 一个小模块失败不能阻止其他模块保存结果。
                 results[module.module_id] = {
@@ -125,8 +116,7 @@ def build_module_registry_from_config(
     return ModuleRegistry(
         [
             StationNumberModule(config.get("station_number", {}), project_root),
-            ForeignObjectModule(config.get("foreign_object", {})),
-            DigitalMeterModule(config.get("digital_meter", {}), project_root),
+            ClothRuleModule(config.get("cloth_rule", {})),
             IndicatorLightsModule(config.get("indicator_lights", {})),
             AnalogMeterModule(config.get("analog_meter", {})),
         ]

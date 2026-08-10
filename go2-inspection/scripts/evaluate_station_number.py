@@ -31,8 +31,6 @@ def main() -> None:
         "--model",
         type=Path,
         default=PROJECT_ROOT
-        / ".."
-        / ".."
         / "runtime_data"
         / "models"
         / "station_number_templates_v2.npz",
@@ -126,7 +124,7 @@ def _detect_station_rois(
     confidence: float,
     device: str,
 ) -> list[list[float] | None]:
-    yolo_config_dir = (PROJECT_ROOT / ".." / ".." / "runtime_data" / "ultralytics").resolve()
+    yolo_config_dir = (PROJECT_ROOT / "runtime_data" / "ultralytics").resolve()
     yolo_config_dir.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("YOLO_CONFIG_DIR", str(yolo_config_dir))
     try:

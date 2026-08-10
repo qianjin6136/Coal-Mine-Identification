@@ -15,7 +15,10 @@ def _defaults() -> dict:
         fusion_iou=0.45,
         detector_mode="noop",
         module_config={
-            "digital_meter": {"minimum_frame_confidence": 0.55},
+            "cloth_rule": {"station_numbers": [2, 11]},
+            "station_number": {"enabled": True},
+            "indicator_lights": {"enabled": True},
+            "analog_meter": {"enabled": True},
         },
     )
 
@@ -34,6 +37,8 @@ class RuntimeSettingsTests(unittest.TestCase):
 
         self.assertNotIn("coal_presence", manager.snapshot())
         self.assertNotIn("coal_presence", manager.snapshot()["modules"])
+        self.assertNotIn("digital_meter", manager.snapshot()["modules"])
+        self.assertEqual(manager.snapshot()["cloth_rule"]["station_numbers"], [2, 11])
 
     def test_coal_settings_patch_is_rejected(self) -> None:
         manager = RuntimeSettingsManager(self.root / "settings.json", _defaults())
@@ -64,6 +69,15 @@ class RuntimeSettingsTests(unittest.TestCase):
         restored = manager.reset()
 
         self.assertEqual(restored, _defaults())
+
+    def test_cloth_station_numbers_accept_only_unique_numbers_1_to_16(self) -> None:
+        manager = RuntimeSettingsManager(self.root / "settings.json", _defaults())
+
+        updated = manager.update({"cloth_rule": {"station_numbers": [16, 1, 16]}})
+        self.assertEqual(updated["cloth_rule"]["station_numbers"], [1, 16])
+
+        with self.assertRaises(ValidationError):
+            manager.update({"cloth_rule": {"station_numbers": [17]}})
 
 
 if __name__ == "__main__":

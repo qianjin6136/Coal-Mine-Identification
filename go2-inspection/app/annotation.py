@@ -31,7 +31,9 @@ def annotate_image(
         x1, y1, x2, y2 = (float(value) for value in bbox)
         color = _color_for_type(str(item.get("type", "unknown")))
         draw.rectangle((x1, y1, x2, y2), outline=color, width=line_width)
-        label = str(item.get("class_cn") or item.get("class") or item.get("type"))
+        # Pillow 默认字体不保证包含中文；证据图使用稳定的英文类别 ID，
+        # 中文业务名称仍在任务详情和报告表格中展示。
+        label = str(item.get("class") or item.get("type") or item.get("class_cn"))
         confidence = item.get("confidence")
         if isinstance(confidence, (int, float)):
             label = f"{label} {confidence:.2f}"

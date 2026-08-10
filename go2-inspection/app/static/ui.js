@@ -1,9 +1,20 @@
 "use strict";
 
 const MODULE_LABELS = {
-  station_number: "编号位置关联（内部）",
-  digital_meter: "变电硐室 LED 仪表",
-  analog_meter: "水泵三表（待样本）",
+  station_number: "皮带编号识别",
+  indicator_lights: "变电硐室识别",
+  analog_meter: "水泵硐室识别",
+};
+
+const MODULE_DESCRIPTIONS = {
+  station_number: "自动识别编号牌；支持人工输入 1–16；按编号规则判定布条",
+  indicator_lights: "自动识别红绿灯和数字表位置；具体读数在批次中人工录入",
+  analog_meter: "自动检出三块指针表；具体读数在批次中人工录入",
+};
+
+const MODULE_RESULT_LABELS = {
+  ...MODULE_LABELS,
+  cloth_rule: "皮带布条判定",
 };
 
 const STATUS_LABELS = {
@@ -42,6 +53,7 @@ const REASON_LABELS = {
   station_number_outside_1_to_10: "工位编号不在 1–16 允许范围内",
   station_number_outside_allowed_range: "工位编号不在当前模型支持范围内",
   station_marker_not_detected: "YOLO 未检测到编号牌，未执行编号读取",
+  station_number_unreadable_for_cloth_rule: "编号不可读，无法应用布条编号规则",
   invalid_station_marker_bbox: "YOLO 编号牌目标框无效",
   no_confirmed_frame_readings: "没有获得可信的数字表读数",
   normal_and_abnormal_reference_images_are_not_available: "缺少正常与异常参考图",
@@ -50,7 +62,7 @@ const REASON_LABELS = {
 };
 
 const RETIRED_OBJECT_TYPES = new Set(["tool", "safety_sign", "coal_pile"]);
-const RETIRED_MODULE_IDS = new Set(["coal_presence"]);
+const RETIRED_MODULE_IDS = new Set(["coal_presence", "foreign_object", "digital_meter"]);
 
 const state = {
   files: [],
@@ -262,6 +274,12 @@ function offlineBatchCard(batch) {
     results.textContent = "查看结果";
     results.addEventListener("click", () => showBatchResults(batch.batch_id));
     actions.appendChild(results);
+    const readings = document.createElement("button");
+    readings.className = "button button-quiet compact";
+    readings.type = "button";
+    readings.textContent = "录入仪表读数";
+    readings.addEventListener("click", () => toggleBatchReadings(card, batch.batch_id));
+    actions.appendChild(readings);
   }
   if (batch.report_available) {
     const report = document.createElement("a");
@@ -296,6 +314,124 @@ function offlineBatchCard(batch) {
   }
   if (actions.childElementCount) card.appendChild(actions);
   return card;
+}
+
+async function toggleBatchReadings(card, batchId) {
+  const existing = card.querySelector(".batch-readings-editor");
+  if (existing) {
+    existing.remove();
+    return;
+  }
+  const editor = document.createElement("div");
+  editor.className = "batch-readings-editor";
+  editor.textContent = "正在读取批次图片…";
+  card.appendChild(editor);
+  try {
+    const batch = await apiFetch(`/api/v1/offline-batches/${encodeURIComponent(batchId)}`);
+    renderBatchReadingsEditor(editor, batch);
+  } catch (error) {
+    editor.textContent = error.message;
+  }
+}
+
+function renderBatchReadingsEditor(editor, batch) {
+  const readings = batch.manual_readings || {};
+  const substation = readings.substation || {};
+  const pump = readings.pump_room || {};
+  const analog = Array.isArray(pump.analog_readings)
+    ? pump.analog_readings : [null, null, null];
+  editor.replaceChildren();
+  const title = document.createElement("strong");
+  title.textContent = "批次人工仪表读数";
+  const note = document.createElement("small");
+  note.textContent = "读数按原样写入报告；修改后需重新确认报告。";
+  editor.append(title, note);
+  const grid = document.createElement("div");
+  grid.className = "batch-readings-grid";
+  grid.append(
+    readingInput("数字表读数", "digital-reading", substation.digital_reading),
+    readingInput("指针表 1", "analog-1", analog[0]),
+    readingInput("指针表 2", "analog-2", analog[1]),
+    readingInput("指针表 3", "analog-3", analog[2]),
+    evidenceSelect(
+      "变电硐室证据图", "substation-evidence", batch.evidence_candidates || [],
+      substation.evidence_capture_id || batch.recommended_evidence?.substation,
+    ),
+    evidenceSelect(
+      "水泵硐室证据图", "pump-evidence", batch.evidence_candidates || [],
+      pump.evidence_capture_id || batch.recommended_evidence?.pump_room,
+    ),
+  );
+  editor.appendChild(grid);
+  const save = document.createElement("button");
+  save.className = "button button-primary compact";
+  save.type = "button";
+  save.textContent = "保存批次读数";
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    try {
+      await apiFetch(
+        `/api/v1/offline-batches/${encodeURIComponent(batch.batch_id)}/manual-readings`,
+        {
+          method: "PATCH",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            substation: {
+              digital_reading: editor.querySelector('[data-reading="digital-reading"]').value,
+              evidence_capture_id: editor.querySelector('[data-reading="substation-evidence"]').value || null,
+            },
+            pump_room: {
+              analog_readings: [1, 2, 3].map((index) =>
+                editor.querySelector(`[data-reading="analog-${index}"]`).value
+              ),
+              evidence_capture_id: editor.querySelector('[data-reading="pump-evidence"]').value || null,
+            },
+          }),
+        },
+      );
+      showToast("批次仪表读数已保存，请重新确认报告");
+      await loadOfflineBatches();
+    } catch (error) {
+      save.disabled = false;
+      showToast(error.message, true);
+    }
+  });
+  editor.appendChild(save);
+}
+
+function readingInput(labelText, field, value) {
+  const label = document.createElement("label");
+  const span = document.createElement("span");
+  span.textContent = labelText;
+  const input = document.createElement("input");
+  input.type = "text";
+  input.dataset.reading = field;
+  input.maxLength = 64;
+  input.value = value || "";
+  input.placeholder = "例如：12.36 V";
+  label.append(span, input);
+  return label;
+}
+
+function evidenceSelect(labelText, field, candidates, selected) {
+  const label = document.createElement("label");
+  const span = document.createElement("span");
+  span.textContent = labelText;
+  const select = document.createElement("select");
+  select.dataset.reading = field;
+  const empty = document.createElement("option");
+  empty.value = "";
+  empty.textContent = "未选择";
+  select.appendChild(empty);
+  candidates.forEach((candidate) => {
+    const option = document.createElement("option");
+    option.value = candidate.capture_id;
+    option.textContent = `${candidate.capture_id} · ${formatDate(candidate.capture_time)}`;
+    option.selected = candidate.capture_id === selected;
+    select.appendChild(option);
+  });
+  label.append(span, select);
+  return label;
 }
 
 function batchMetric(labelText, valueText, noteText) {
@@ -660,8 +796,7 @@ function renderRuntimeSettings(payload) {
   renderInferenceMode(payload);
   setRangeValue("detector-confidence", current.detector.confidence);
   setRangeValue("fusion-iou", current.pipeline.fusion_iou);
-  setRangeValue("meter-confidence", current.digital_meter.minimum_frame_confidence);
-  renderModules(current.modules, payload.module_status);
+  renderModules(current, payload.module_status);
   markSettingsSaved();
   renderImages();
 }
@@ -727,7 +862,8 @@ function setRangeValue(id, value) {
   byId(`${id}-output`).textContent = Number(value).toFixed(2);
 }
 
-function renderModules(values, statuses) {
+function renderModules(current, statuses) {
+  const values = current.modules;
   const list = byId("module-list");
   list.replaceChildren();
   Object.entries(MODULE_LABELS).forEach(([moduleId, label]) => {
@@ -740,7 +876,7 @@ function renderModules(values, statuses) {
     const strong = document.createElement("strong");
     strong.textContent = label;
     const reason = document.createElement("small");
-    reason.textContent = reasonText(status.reason) || statusText(status.status);
+    reason.textContent = MODULE_DESCRIPTIONS[moduleId];
     reason.title = reason.textContent;
     name.append(strong, reason);
 
@@ -760,6 +896,21 @@ function renderModules(values, statuses) {
     const track = document.createElement("span");
     toggle.append(input, track);
     row.append(name, stateLabel, toggle);
+    if (moduleId === "station_number") {
+      const cloth = document.createElement("label");
+      cloth.className = "cloth-stations-field";
+      const caption = document.createElement("span");
+      caption.textContent = "布条编号";
+      const field = document.createElement("input");
+      field.id = "cloth-stations";
+      field.type = "text";
+      field.inputMode = "numeric";
+      field.placeholder = "例如：2, 11, 16";
+      field.value = (current.cloth_rule?.station_numbers || []).join(", ");
+      field.addEventListener("input", markSettingsDirty);
+      cloth.append(caption, field);
+      row.appendChild(cloth);
+    }
     list.appendChild(row);
   });
 }
@@ -806,11 +957,23 @@ function currentSettingsPatch() {
   return {
     detector: {confidence: Number(byId("detector-confidence").value)},
     pipeline: {fusion_iou: Number(byId("fusion-iou").value)},
-    digital_meter: {
-      minimum_frame_confidence: Number(byId("meter-confidence").value),
-    },
+    cloth_rule: {station_numbers: parseStationNumberList(byId("cloth-stations").value)},
     modules,
   };
+}
+
+function parseStationNumberList(rawValue) {
+  const text = String(rawValue || "").trim();
+  if (!text) return [];
+  const values = text.split(/[,，\s]+/).filter(Boolean).map((token) => {
+    if (!/^\d+$/.test(token)) throw new Error(`布条编号“${token}”不是有效数字`);
+    const value = Number(token);
+    if (!Number.isInteger(value) || value < 1 || value > 16) {
+      throw new Error("布条编号必须在 1–16 之间");
+    }
+    return value;
+  });
+  return [...new Set(values)].sort((left, right) => left - right);
 }
 
 async function loadRuntimeSettings() {
@@ -1256,6 +1419,7 @@ function renderDetail() {
     content.appendChild(error);
   }
   content.appendChild(buildModuleSection(capture));
+  content.appendChild(buildStationOverrideSection(capture));
   content.appendChild(buildCorrectionSection(capture));
   content.appendChild(buildAuditSection(capture));
 }
@@ -1393,7 +1557,7 @@ function buildModuleSection(capture) {
     const card = document.createElement("article");
     card.className = "module-result";
     const title = document.createElement("strong");
-    title.textContent = MODULE_LABELS[moduleId] || moduleId;
+    title.textContent = MODULE_RESULT_LABELS[moduleId] || moduleId;
     const status = document.createElement("span");
     status.textContent = statusText(result.status || "unknown");
     const summary = document.createElement("p");
@@ -1415,14 +1579,89 @@ function moduleResultText(moduleId, result) {
   if (moduleId === "station_number" && result.number !== null && result.number !== undefined) {
     return `最终结果：${result.number} 号`;
   }
-  if (moduleId === "digital_meter") {
-    const value = result.raw_text ?? result.value;
-    return value === null || value === undefined ? "未识别成功" : `最终结果：${value}`;
+  if (moduleId === "cloth_rule" && typeof result.present === "boolean") {
+    return result.present ? "编号命中：判定有布条" : "编号未命中：判定无布条";
   }
   const objects = result.objects ?? result.meters;
   if (Array.isArray(objects)) return `识别目标：${objects.length} 个`;
   const preferred = result.raw_text ?? result.number ?? result.value ?? result.present;
   return preferred === null || preferred === undefined ? "识别完成" : `最终结果：${preferred}`;
+}
+
+function buildStationOverrideSection(capture) {
+  const section = detailSection("编号人工确认");
+  const station = capture.result?.modules?.station_number || {};
+  const modelStation = capture.original_result?.modules?.station_number || station;
+  const model = document.createElement("p");
+  const modelConfidence = Number(modelStation.confidence);
+  model.textContent = modelStation.number == null
+    ? "模型结果：未获得可信编号；原始证据图见上方任务图片。"
+    : `模型结果：${modelStation.number} 号${Number.isFinite(modelConfidence)
+      ? `，置信度 ${(modelConfidence * 100).toFixed(1)}%` : ""}；原始证据图见上方任务图片。`;
+  const current = document.createElement("p");
+  current.textContent = station.number == null
+    ? "模型未获得可信编号，请人工输入 1–16。"
+    : `当前有效编号：${station.number} 号${station.source === "manual" ? "（人工）" : "（模型）"}`;
+  const form = document.createElement("div");
+  form.className = "form-grid";
+  form.append(
+    formField("编号 1–16", "station-number-override", "number", false),
+    formField("操作人", "station-operator", "text", true),
+    formField("确认原因", "station-reason", "text", false),
+  );
+  const number = form.querySelector("#station-number-override");
+  number.min = "1";
+  number.max = "16";
+  number.step = "1";
+  if (station.number != null) number.value = station.number;
+  const actions = document.createElement("div");
+  actions.className = "detail-actions";
+  const restore = document.createElement("button");
+  restore.className = "button button-quiet";
+  restore.type = "button";
+  restore.textContent = "恢复模型结果";
+  restore.addEventListener("click", () => saveStationOverride(null));
+  const save = document.createElement("button");
+  save.className = "button button-primary";
+  save.type = "button";
+  save.textContent = "保存人工编号";
+  save.addEventListener("click", () => {
+    const value = Number(byId("station-number-override").value);
+    if (!Number.isInteger(value) || value < 1 || value > 16) {
+      showToast("编号必须是 1–16 的整数", true);
+      return;
+    }
+    saveStationOverride(value);
+  });
+  actions.append(restore, save);
+  section.append(model, current, form, actions);
+  return section;
+}
+
+async function saveStationOverride(number) {
+  const operator = byId("station-operator").value.trim();
+  if (!operator) {
+    showToast("请填写编号确认操作人", true);
+    return;
+  }
+  try {
+    await apiFetch(
+      `/api/v1/results/${encodeURIComponent(state.selectedCaptureId)}/station-number`,
+      {
+        method: "PATCH",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          number,
+          operator,
+          reason: byId("station-reason").value.trim() || null,
+        }),
+      },
+    );
+    showToast(number == null ? "已恢复模型编号" : `已确认编号 ${number}`);
+    await Promise.all([loadRecords(), openDetail(state.selectedCaptureId)]);
+  } catch (error) {
+    showToast(error.message, true);
+  }
 }
 
 function buildCorrectionSection(capture) {
@@ -1766,7 +2005,7 @@ function bindEvents() {
     if (state.retryJob) uploadJob(state.retryJob, true);
   });
 
-  ["detector-confidence", "fusion-iou", "meter-confidence"].forEach((id) => {
+  ["detector-confidence", "fusion-iou"].forEach((id) => {
     byId(id).addEventListener("input", () => {
       byId(`${id}-output`).textContent = Number(byId(id).value).toFixed(2);
       markSettingsDirty();
