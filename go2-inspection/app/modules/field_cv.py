@@ -195,46 +195,6 @@ def detect_foreign_objects(image_path: Path | str) -> list[dict[str, Any]]:
     return detections
 
 
-def detect_coal_piles(image_path: Path | str) -> list[dict[str, Any]]:
-    """粗粒度堆煤区域检测（现场样本不足时的 CV 兜底）。"""
-
-    import cv2
-
-    image = read_bgr_image(str(image_path))
-    if image is None:
-        return []
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    dark = cv2.inRange(gray, 0, 55)
-    low_sat = cv2.inRange(hsv, (0, 0, 0), (179, 70, 70))
-    mask = cv2.bitwise_and(dark, low_sat)
-    height, width = image.shape[:2]
-    boxes = _contour_boxes(
-        mask,
-        min_area=width * height * 0.012,
-        max_area=width * height * 0.55,
-        aspect_range=(0.4, 6.0),
-        limit=2,
-    )
-    detections: list[dict[str, Any]] = []
-    for box in boxes:
-        x1, y1, x2, y2 = box["bbox_xyxy"]
-        if y2 < height * 0.35:
-            continue
-        area_ratio = box["area"] / float(width * height)
-        confidence = min(0.9, 0.4 + area_ratio * 3.0)
-        detections.append(
-            {
-                "type": "coal_pile",
-                "class": "coal_pile",
-                "class_cn": "堆煤",
-                "confidence": round(confidence, 4),
-                "bbox_xyxy": box["bbox_xyxy"],
-            }
-        )
-    return detections
-
-
 def detect_analog_meters(image_path: Path | str) -> list[dict[str, Any]]:
     """圆形指针表外观检出（不读数）。"""
 

@@ -54,7 +54,6 @@ ITEM_DEFINITIONS = (
     ("roller_jam", "托辊卡死检测"),
     ("station_number", "编号识别"),
     ("foreign_object", "皮带机异物检测"),
-    ("coal_pile", "堆煤检测"),
     ("inspection_marker", "沿线巡检标牌"),
     ("substation_led_meter", "变电硐室 LED 仪表"),
     ("indicator_red", "红色指示灯"),
@@ -70,7 +69,6 @@ ITEM_DEFINITIONS = (
 VISUAL_ITEM_IDS = {
     "station_number",
     "foreign_object",
-    "coal_pile",
     "inspection_marker",
     "substation_led_meter",
     "indicator_red",
@@ -81,7 +79,6 @@ VISUAL_ITEM_IDS = {
 CAPTURE_ITEM_IDS = {
     "station_number",
     "foreign_object",
-    "coal_pile",
     "substation_led_meter",
     "indicator_red",
     "indicator_green",
@@ -106,14 +103,11 @@ GAS_ALARM_STATUSES = {
 }
 
 REASON_LABELS = {
-    "coal_detector_not_configured": "煤堆检测模型未配置",
-    "coal_field_model_not_trained": "堆煤现场模型尚未训练",
     "digital_meter_model_not_trained": "数字表模型尚未训练",
     "station_image_classifier_not_trained": "工位编号模型尚未训练",
     "station_marker_not_detected": "未检测到编号牌",
     "no_confirmed_station_number_readings": "没有可信的工位编号读数",
     "multi_frame_station_numbers_do_not_agree": "多帧工位编号不一致",
-    "station_number_unreadable_for_coal_rule": "编号未识别，无法确认对应位置",
     "no_confirmed_frame_readings": "没有可信的数字表读数",
     "multi_frame_readings_do_not_agree": "多帧数字表读数不一致",
     "analog_reference_missing": "缺少指针表正常参考",
@@ -379,12 +373,6 @@ def build_prototype_report(evidence_path: str | None = None) -> BatchReport:
             "demo_capture_011", "2026-08-05T09:15:30+08:00", "11号区段", 0.89,
         ),
         Assessment(
-            "coal_pile", "堆煤检测", STATUS_ABNORMAL,
-            "检测到堆煤", "编号牌确认后检测到煤堆即判为异常",
-            "demo_capture_011", "2026-08-05T09:15:30+08:00", "11号区段",
-            evidence_path=evidence_path,
-        ),
-        Assessment(
             "station_number", "编号识别", STATUS_REVIEW,
             "编号未识别成功", "没有可信的编号识别结果",
             "demo_capture_unknown", "2026-08-05T09:15:45+08:00",
@@ -395,11 +383,6 @@ def build_prototype_report(evidence_path: str | None = None) -> BatchReport:
             "检测到异物 1 处", "编号牌确认后检出彩色布条",
             "demo_capture_002", "2026-08-05T09:16:00+08:00", "05号区段", 0.82,
             evidence_path=evidence_path,
-        ),
-        Assessment(
-            "coal_pile", "堆煤检测", STATUS_NORMAL,
-            "未检测到堆煤", "编号牌确认后堆煤检测已运行",
-            "demo_capture_002", "2026-08-05T09:16:00+08:00", "05号区段",
         ),
         Assessment(
             "inspection_marker", "沿线巡检标牌", STATUS_REVIEW,
@@ -545,42 +528,6 @@ def _assess_capture(capture: Mapping[str, Any]) -> list[Assessment]:
             )
         )
 
-    coal_module = modules.get("coal_presence") if isinstance(modules, Mapping) else None
-    coal: Assessment | None
-    if (
-        isinstance(coal_module, Mapping)
-        and coal_module.get("status") == "confirmed"
-        and coal_module.get("present") is True
-    ):
-        coal = Assessment(
-            "coal_pile", "堆煤检测", STATUS_ABNORMAL, "检测到堆煤",
-            "编号牌确认后检测到煤堆即判为异常", capture_id, capture_time, location,
-            evidence_path=evidence,
-        )
-    elif (
-        isinstance(coal_module, Mapping)
-        and coal_module.get("status") == "confirmed"
-        and coal_module.get("present") is False
-    ):
-        coal = Assessment(
-            "coal_pile", "堆煤检测", STATUS_NORMAL, "未检测到堆煤",
-            "本次煤堆检查结论为未检出",
-            capture_id, capture_time, location,
-        )
-    elif (
-        isinstance(coal_module, Mapping)
-        and coal_module.get("reason") == "station_number_unreadable_for_coal_rule"
-    ):
-        # 编号失败已经作为独立项目输出，避免同一问题再伪装成煤堆结论。
-        coal = None
-    else:
-        coal = Assessment(
-            "coal_pile", "堆煤检测", STATUS_REVIEW,
-            "待检查",
-            _module_reason(coal_module, "煤堆检查未产生有效结论"),
-            capture_id, capture_time, location, manually_corrected=manual,
-        )
-
     digital_module = modules.get("digital_meter") if isinstance(modules, Mapping) else None
     digital = _digital_assessment(
         digital_module, objects, capture_id, capture_time, location, evidence, manual
@@ -597,7 +544,6 @@ def _assess_capture(capture: Mapping[str, Any]) -> list[Assessment]:
     )
     return [
         *capture_assessments,
-        *([coal] if coal is not None else []),
         digital,
         *indicators,
         analog,

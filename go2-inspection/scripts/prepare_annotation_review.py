@@ -18,7 +18,11 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.image_io import read_bgr_image
-from prepare_field_v3_samples import _annotate_for_kind
+from manual_box_annotations import (
+    expected_manual_classes,
+    is_marked_copy,
+)
+from prepare_field_v3_samples import _annotate_source
 
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
@@ -66,6 +70,8 @@ def _images(sample_root: Path) -> list[tuple[Path, Path, tuple[str, str, str]]]:
     rows: list[tuple[Path, Path, tuple[str, str, str]]] = []
     for path in sample_root.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in IMAGE_SUFFIXES:
+            continue
+        if is_marked_copy(path):
             continue
         relative = path.relative_to(sample_root)
         category = _category(relative)
@@ -200,10 +206,19 @@ def build_review_pack(sample_root: Path, output_root: Path) -> dict[str, Any]:
     labels_root = output_root / "labels"
     previews_root = output_root / "previews"
     sheets_root = output_root / "contact_sheets"
+    corrected_sheets_root = output_root / "corrected_contact_sheets"
     sheets_root.mkdir(parents=True, exist_ok=True)
+    corrected_sheets_root.mkdir(parents=True, exist_ok=True)
 
     review_rows: list[dict[str, Any]] = []
     preview_rows: list[tuple[int, Path, str]] = []
+    corrected_preview_rows: list[tuple[int, Path, str]] = []
+    manual_box_counts = {
+        "foreign_object": 0,
+        "digital_meter": 0,
+        "indicator_red": 0,
+        "indicator_green": 0,
+    }
     for index, (source, relative, category) in enumerate(
         _images(sample_root), start=1
     ):
@@ -211,9 +226,15 @@ def build_review_pack(sample_root: Path, output_root: Path) -> dict[str, Any]:
         image = read_bgr_image(source)
         if image is None:
             raw_annotations: list[tuple[str, tuple[int, int, int, int]]] = []
+            annotation_issues: list[str] = []
+            marked_path: Path | None = None
             unreadable = True
         else:
-            raw_annotations = _annotate_for_kind(image, kind)
+            raw_annotations, annotation_issues, marked_path = _annotate_source(
+                source,
+                image,
+                kind,
+            )
             unreadable = False
         annotations = [
             {
@@ -224,8 +245,13 @@ def build_review_pack(sample_root: Path, output_root: Path) -> dict[str, Any]:
             for class_name, bbox in raw_annotations
         ]
         issues = _issues(kind, annotations)
+        issues.extend(annotation_issues)
         if unreadable:
             issues.append("图片无法读取")
+        manual_classes = set(expected_manual_classes(kind)) if marked_path else set()
+        for class_name, _ in raw_annotations:
+            if class_name in manual_classes:
+                manual_box_counts[class_name] += 1
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
         payload = {
             "image": str(source),
@@ -236,6 +262,10 @@ def build_review_pack(sample_root: Path, output_root: Path) -> dict[str, Any]:
             "station_number": None,
             "digital_reading": None,
             "review_status": "pending",
+            "annotation_source": (
+                "marked_companion" if marked_path is not None else "automatic"
+            ),
+            "marked_companion": str(marked_path) if marked_path else None,
             "annotations": annotations,
             "issues": issues,
         }
@@ -248,6 +278,8 @@ def build_review_pack(sample_root: Path, output_root: Path) -> dict[str, Any]:
         preview_path = previews_root / relative.with_suffix(".jpg")
         _preview(source, preview_path, annotations, f"#{index:03d} {scene_group} / {state}")
         preview_rows.append((index, preview_path, relative.name))
+        if marked_path is not None:
+            corrected_preview_rows.append((index, preview_path, relative.name))
         review_rows.append(
             {
                 "index": index,
@@ -259,6 +291,9 @@ def build_review_pack(sample_root: Path, output_root: Path) -> dict[str, Any]:
                 "classes": "|".join(item["class"] for item in annotations),
                 "issues": "|".join(issues),
                 "review_status": "pending",
+                "annotation_source": (
+                    "marked_companion" if marked_path is not None else "automatic"
+                ),
                 "label_path": str(label_path),
                 "preview_path": str(preview_path),
             }
@@ -270,13 +305,22 @@ def build_review_pack(sample_root: Path, output_root: Path) -> dict[str, Any]:
         writer.writeheader()
         writer.writerows(review_rows)
     contact_sheets = _contact_sheets(preview_rows, sheets_root)
+    corrected_contact_sheets = _contact_sheets(
+        corrected_preview_rows,
+        corrected_sheets_root,
+    )
     summary = {
         "sample_root": str(sample_root),
         "output_root": str(output_root),
         "images": len(review_rows),
         "issues": sum(bool(row["issues"]) for row in review_rows),
+        "marked_pairs": len(corrected_preview_rows),
+        "manual_box_counts": manual_box_counts,
         "review_csv": str(review_csv),
         "contact_sheets": [str(path) for path in contact_sheets],
+        "corrected_contact_sheets": [
+            str(path) for path in corrected_contact_sheets
+        ],
         "historical_directory_excluded": HISTORICAL_DIRECTORY,
     }
     (output_root / "summary.json").write_text(
@@ -296,7 +340,7 @@ def main() -> None:
     parser.add_argument(
         "--output",
         type=Path,
-        default=PROJECT_ROOT / "runtime_data" / "annotation_review" / "field_v4_initial",
+        default=PROJECT_ROOT / "runtime_data" / "annotation_review" / "field_v4_corrected",
     )
     args = parser.parse_args()
     print(

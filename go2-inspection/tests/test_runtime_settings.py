@@ -16,7 +16,6 @@ def _defaults() -> dict:
         detector_mode="noop",
         module_config={
             "digital_meter": {"minimum_frame_confidence": 0.55},
-            "coal_presence": {"abnormal_station_numbers": []},
         },
     )
 
@@ -29,52 +28,42 @@ class RuntimeSettingsTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def test_abnormal_numbers_are_deduplicated_sorted_and_persisted(self) -> None:
+    def test_current_schema_does_not_expose_coal_settings(self) -> None:
         path = self.root / "runtime_settings.json"
         manager = RuntimeSettingsManager(path, _defaults())
 
-        updated = manager.update(
-            {"coal_presence": {"abnormal_station_numbers": [16, 2, 11, 2]}}
-        )
+        self.assertNotIn("coal_presence", manager.snapshot())
+        self.assertNotIn("coal_presence", manager.snapshot()["modules"])
 
-        self.assertEqual(
-            updated["coal_presence"]["abnormal_station_numbers"], [2, 11, 16]
-        )
-        persisted = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(
-            persisted["coal_presence"]["abnormal_station_numbers"], [2, 11, 16]
-        )
-
-    def test_invalid_abnormal_station_numbers_are_rejected(self) -> None:
+    def test_coal_settings_patch_is_rejected(self) -> None:
         manager = RuntimeSettingsManager(self.root / "settings.json", _defaults())
-        for value in ([0], [17], [1.0], [True], "1,2"):
-            with self.subTest(value=value), self.assertRaises(ValidationError):
-                manager.update(
-                    {"coal_presence": {"abnormal_station_numbers": value}}
-                )
+        with self.assertRaises(ValidationError):
+            manager.update(
+                {"coal_presence": {"abnormal_station_numbers": [2, 11]}}
+            )
 
-    def test_legacy_settings_file_is_migrated_in_memory(self) -> None:
+    def test_legacy_coal_settings_are_removed_and_persisted(self) -> None:
         path = self.root / "runtime_settings.json"
         legacy = _defaults()
-        legacy.pop("coal_presence")
+        legacy["coal_presence"] = {"abnormal_station_numbers": [2, 11]}
+        legacy["modules"]["coal_presence"] = True
         path.write_text(json.dumps(legacy), encoding="utf-8")
 
         manager = RuntimeSettingsManager(path, _defaults())
 
-        self.assertEqual(
-            manager.snapshot()["coal_presence"],
-            {"abnormal_station_numbers": []},
-        )
+        self.assertNotIn("coal_presence", manager.snapshot())
+        self.assertNotIn("coal_presence", manager.snapshot()["modules"])
+        persisted = json.loads(path.read_text(encoding="utf-8"))
+        self.assertNotIn("coal_presence", persisted)
+        self.assertNotIn("coal_presence", persisted["modules"])
 
-    def test_reset_clears_abnormal_numbers(self) -> None:
+    def test_reset_restores_current_schema(self) -> None:
         manager = RuntimeSettingsManager(self.root / "settings.json", _defaults())
-        manager.update({"coal_presence": {"abnormal_station_numbers": [1, 16]}})
+        manager.update({"detector": {"confidence": 0.8}})
 
         restored = manager.reset()
 
-        self.assertEqual(
-            restored["coal_presence"]["abnormal_station_numbers"], []
-        )
+        self.assertEqual(restored, _defaults())
 
 
 if __name__ == "__main__":

@@ -51,7 +51,6 @@ def annotate_image(
 
 def _color_for_type(object_type: str) -> tuple[int, int, int]:
     return {
-        "coal_pile": (255, 140, 0),
         "analog_meter": (148, 0, 211),
         "digital_meter": (220, 20, 60),
         "station_marker": (0, 160, 70),

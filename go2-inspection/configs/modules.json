@@ -1,10 +1,4 @@
 {
-  "coal_presence": {
-    "enabled": true,
-    "training_enabled": true,
-    "abnormal_station_numbers": [],
-    "mode": "station_number_rule"
-  },
   "foreign_object": {
     "enabled": true,
     "training_enabled": true,

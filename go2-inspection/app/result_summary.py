@@ -8,7 +8,6 @@ from .runtime_settings import RETIRED_MODULE_IDS
 
 
 MODULE_NAMES = {
-    "coal_presence": "堆煤检测",
     "foreign_object": "皮带异物/彩布",
     "station_number": "编号位置关联（内部）",
     "digital_meter": "变电硐室 LED 仪表",
@@ -17,19 +16,18 @@ MODULE_NAMES = {
 }
 
 # 只在读取历史结果时过滤；不会改写原始识别 JSON。
-RETIRED_OBJECT_TYPES = {"tool", "safety_sign"}
+RETIRED_OBJECT_TYPES = {"tool", "safety_sign", "coal_pile"}
 
 _PRIMARY_PRIORITY = {
     "station_number": 0,
     "digital_meter": 1,
     "indicator_lights": 2,
     "analog_meter": 3,
-    "coal_presence": 4,
-    "foreign_object": 5,
-    "manual_review": 6,
-    "yolo": 7,
-    "json_replay": 8,
-    "detector": 9,
+    "foreign_object": 4,
+    "manual_review": 5,
+    "yolo": 6,
+    "json_replay": 7,
+    "detector": 8,
 }
 
 
@@ -160,9 +158,6 @@ def _module_value(
         if value is None:
             value = result.get("value")
         return value, str(value) if value is not None else "未识别成功"
-    if module_id == "coal_presence":
-        present = result.get("present")
-        return present, "检测到煤堆" if present else "未检测到煤堆"
     if module_id == "analog_meter":
         meters = result.get("meters")
         count = len(meters) if isinstance(meters, list) else 0

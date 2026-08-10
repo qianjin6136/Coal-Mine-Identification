@@ -1,7 +1,6 @@
 "use strict";
 
 const MODULE_LABELS = {
-  coal_presence: "堆煤检测",
   station_number: "编号位置关联（内部）",
   digital_meter: "变电硐室 LED 仪表",
   analog_meter: "水泵三表（待样本）",
@@ -45,14 +44,13 @@ const REASON_LABELS = {
   station_marker_not_detected: "YOLO 未检测到编号牌，未执行编号读取",
   invalid_station_marker_bbox: "YOLO 编号牌目标框无效",
   no_confirmed_frame_readings: "没有获得可信的数字表读数",
-  coal_detector_not_configured: "煤堆检测模型未配置",
-  coal_field_model_not_trained: "堆煤现场模型尚未训练",
   normal_and_abnormal_reference_images_are_not_available: "缺少正常与异常参考图",
   "normal and abnormal reference images are not available": "缺少正常与异常参考图",
   disabled_by_configuration: "已在配置中停用",
 };
 
-const RETIRED_OBJECT_TYPES = new Set(["tool", "safety_sign"]);
+const RETIRED_OBJECT_TYPES = new Set(["tool", "safety_sign", "coal_pile"]);
+const RETIRED_MODULE_IDS = new Set(["coal_presence"]);
 
 const state = {
   files: [],
@@ -663,9 +661,6 @@ function renderRuntimeSettings(payload) {
   setRangeValue("detector-confidence", current.detector.confidence);
   setRangeValue("fusion-iou", current.pipeline.fusion_iou);
   setRangeValue("meter-confidence", current.digital_meter.minimum_frame_confidence);
-  byId("coal-abnormal-stations").value = (
-    current.coal_presence?.abnormal_station_numbers || []
-  ).join(", ");
   renderModules(current.modules, payload.module_status);
   markSettingsSaved();
   renderImages();
@@ -814,30 +809,8 @@ function currentSettingsPatch() {
     digital_meter: {
       minimum_frame_confidence: Number(byId("meter-confidence").value),
     },
-    coal_presence: {
-      abnormal_station_numbers: parseStationNumberList(
-        byId("coal-abnormal-stations").value,
-      ),
-    },
     modules,
   };
-}
-
-function parseStationNumberList(rawValue) {
-  const text = String(rawValue || "").trim();
-  if (!text) return [];
-  const tokens = text.split(/[,，\s]+/).filter(Boolean);
-  const numbers = tokens.map((token) => {
-    if (!/^\d+$/.test(token)) {
-      throw new Error(`煤堆异常编号“${token}”不是有效数字`);
-    }
-    const value = Number(token);
-    if (!Number.isInteger(value) || value < 1 || value > 16) {
-      throw new Error("煤堆异常编号必须在 1–16 之间");
-    }
-    return value;
-  });
-  return [...new Set(numbers)].sort((left, right) => left - right);
 }
 
 async function loadRuntimeSettings() {
@@ -1416,6 +1389,7 @@ function buildModuleSection(capture) {
     return section;
   }
   Object.entries(modules).forEach(([moduleId, result]) => {
+    if (RETIRED_MODULE_IDS.has(moduleId)) return;
     const card = document.createElement("article");
     card.className = "module-result";
     const title = document.createElement("strong");
@@ -1444,9 +1418,6 @@ function moduleResultText(moduleId, result) {
   if (moduleId === "digital_meter") {
     const value = result.raw_text ?? result.value;
     return value === null || value === undefined ? "未识别成功" : `最终结果：${value}`;
-  }
-  if (moduleId === "coal_presence" && typeof result.present === "boolean") {
-    return result.present ? "检测到煤堆" : "未检测到煤堆";
   }
   const objects = result.objects ?? result.meters;
   if (Array.isArray(objects)) return `识别目标：${objects.length} 个`;
@@ -1801,7 +1772,6 @@ function bindEvents() {
       markSettingsDirty();
     });
   });
-  byId("coal-abnormal-stations").addEventListener("input", markSettingsDirty);
   byId("save-settings").addEventListener("click", saveRuntimeSettings);
   byId("reset-settings").addEventListener("click", resetRuntimeSettings);
   byId("mode-noop").addEventListener("click", () => switchInferenceMode("noop"));

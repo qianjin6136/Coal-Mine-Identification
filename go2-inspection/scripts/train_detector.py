@@ -21,6 +21,7 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--imgsz", type=int, default=640)
     parser.add_argument("--batch", type=int, default=16)
+    parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--device", default=None)
     parser.add_argument("--project", type=Path, default=Path("runs/detect"))
     parser.add_argument("--name", default="go2_baseline")
@@ -30,13 +31,14 @@ def main() -> None:
     dataset = args.dataset.resolve()
     if not dataset.is_file():
         parser.error(f"dataset file not found: {dataset}")
-    if args.epochs <= 0 or args.imgsz <= 0 or args.batch == 0:
-        parser.error("epochs/imgsz must be positive and batch cannot be zero")
+    if args.epochs <= 0 or args.imgsz <= 0 or args.batch == 0 or args.workers < 0:
+        parser.error("epochs/imgsz must be positive, batch cannot be zero, and workers cannot be negative")
     options = {
         "data": str(dataset),
         "epochs": args.epochs,
         "imgsz": args.imgsz,
         "batch": args.batch,
+        "workers": args.workers,
         "project": str(args.project.resolve()),
         "name": args.name,
         "plots": True,

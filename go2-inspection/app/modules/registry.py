@@ -10,7 +10,6 @@ from ..domain import CaptureMetadata
 from ..errors import ConfigurationError
 from .analog_meter import AnalogMeterModule
 from .base import InspectionModule, ModuleContext
-from .coal_presence import CoalPresenceModule
 from .digital_meter import DigitalMeterModule
 from .foreign_object import ForeignObjectModule
 from .indicator_lights import IndicatorLightsModule
@@ -91,13 +90,7 @@ class ModuleRegistry:
         results: dict[str, dict[str, Any]] = {}
         for module in self.modules:
             try:
-                if isinstance(module, CoalPresenceModule):
-                    results[module.module_id] = module.run(
-                        context,
-                        results.get("station_number"),
-                    )
-                else:
-                    results[module.module_id] = module.run(context)
+                results[module.module_id] = module.run(context)
             except Exception as exc:
                 # 一个小模块失败不能阻止其他模块保存结果。
                 results[module.module_id] = {
@@ -132,7 +125,6 @@ def build_module_registry_from_config(
     return ModuleRegistry(
         [
             StationNumberModule(config.get("station_number", {}), project_root),
-            CoalPresenceModule(config.get("coal_presence", {})),
             ForeignObjectModule(config.get("foreign_object", {})),
             DigitalMeterModule(config.get("digital_meter", {}), project_root),
             IndicatorLightsModule(config.get("indicator_lights", {})),

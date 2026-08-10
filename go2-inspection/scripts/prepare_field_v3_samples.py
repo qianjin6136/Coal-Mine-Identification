@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import re
 import shutil
 from pathlib import Path
 import sys
@@ -12,10 +13,20 @@ import sys
 import cv2
 import numpy as np
 
+from manual_box_annotations import (
+    ManualAnnotationError,
+    expected_manual_classes,
+    extract_manual_annotations,
+    is_marked_copy,
+    marked_copy_for_source,
+)
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from app.image_io import read_bgr_image
 
 
 CLASS_NAMES = [
@@ -45,6 +56,7 @@ def _collect_images(directory: Path) -> list[Path]:
         path
         for path in sorted(directory.iterdir())
         if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+        and not is_marked_copy(path)
     ]
     return files
 
@@ -244,15 +256,85 @@ def _annotate_for_kind(
     return labels
 
 
-def _split_name(index: int, total: int) -> str:
-    if total <= 1:
-        return "train"
-    ratio = index / total
-    if ratio < 0.7:
-        return "train"
-    if ratio < 0.9:
-        return "val"
-    return "test"
+def _annotate_source(
+    image_path: Path,
+    image: np.ndarray,
+    kind: str,
+) -> tuple[
+    list[tuple[str, tuple[int, int, int, int]]],
+    list[str],
+    Path | None,
+]:
+    """Prefer reviewed 3 px frames without ever training on the marked copy."""
+
+    automatic = _annotate_for_kind(image, kind)
+    expected = expected_manual_classes(kind)
+    if not expected:
+        return automatic, [], None
+    marked_path = marked_copy_for_source(image_path)
+    if not marked_path.is_file():
+        return automatic, [], None
+    try:
+        manual = extract_manual_annotations(image_path, kind)
+    except ManualAnnotationError as exc:
+        retained = (
+            [item for item in automatic if item[0] == "station_marker"]
+            if kind == "cloth"
+            else []
+        )
+        return retained, [f"手工框提取失败：{exc}"], marked_path
+
+    if kind == "cloth":
+        labels = [item for item in automatic if item[0] == "station_marker"]
+        labels.extend(manual.boxes)
+    else:
+        labels = list(manual.boxes)
+    return labels, [], manual.marked_path
+
+
+def _grouped_split_assignments(
+    organized: list[tuple[str, Path, Path]],
+    seed: int,
+) -> dict[Path, str]:
+    """Keep each run of up to three consecutive frames in one split."""
+
+    by_kind: dict[str, list[tuple[str, Path, Path]]] = {}
+    for item in organized:
+        by_kind.setdefault(item[0], []).append(item)
+
+    rng = random.Random(seed)
+    assignments: dict[Path, str] = {}
+    for kind, items in sorted(by_kind.items()):
+        ordered = sorted(
+            items,
+            key=lambda item: [
+                int(part) if part.isdigit() else part
+                for part in re.split(r"(\d+)", item[2].name.lower())
+            ],
+        )
+        groups = [ordered[index : index + 3] for index in range(0, len(ordered), 3)]
+        rng.shuffle(groups)
+        group_count = len(groups)
+        if group_count == 1:
+            split_names = ["train"]
+        elif group_count == 2:
+            split_names = ["train", "val"]
+        else:
+            test_count = max(1, round(group_count * 0.1))
+            val_count = max(1, round(group_count * 0.2))
+            if test_count + val_count >= group_count:
+                val_count = 1
+                test_count = 1
+            train_count = group_count - val_count - test_count
+            split_names = (
+                ["train"] * train_count
+                + ["val"] * val_count
+                + ["test"] * test_count
+            )
+        for group, split in zip(groups, split_names):
+            for _, image_path, _ in group:
+                assignments[image_path] = split
+    return assignments
 
 
 def main() -> None:
@@ -292,7 +374,7 @@ def main() -> None:
         shutil.rmtree(field_root)
     field_root.mkdir(parents=True, exist_ok=True)
 
-    organized: list[tuple[str, Path]] = []
+    organized: list[tuple[str, Path, Path]] = []
     for kind, source in mapping.items():
         images = _collect_images(source)
         if kind == "root":
@@ -302,7 +384,7 @@ def main() -> None:
         for image in images:
             destination = field_root / kind / image.name
             _link_or_copy(image, destination)
-            organized.append((label_kind, destination))
+            organized.append((label_kind, destination, image))
 
     dataset_root = args.dataset_root
     if dataset_root.exists():
@@ -311,6 +393,7 @@ def main() -> None:
         (dataset_root / "images" / split).mkdir(parents=True, exist_ok=True)
         (dataset_root / "labels" / split).mkdir(parents=True, exist_ok=True)
 
+    split_assignments = _grouped_split_assignments(organized, args.seed)
     rng = random.Random(args.seed)
     rng.shuffle(organized)
     class_index = {name: index for index, name in enumerate(CLASS_NAMES)}
@@ -318,15 +401,24 @@ def main() -> None:
     counts = {name: 0 for name in CLASS_NAMES}
     cloth_positive = 0
 
-    for index, (kind, image_path) in enumerate(organized):
-        image = cv2.imread(str(image_path))
+    for index, (kind, image_path, source_path) in enumerate(organized):
+        image = read_bgr_image(image_path)
         if image is None:
             continue
         height, width = image.shape[:2]
-        labels = _annotate_for_kind(image, kind)
+        labels, annotation_issues, marked_path = _annotate_source(
+            source_path,
+            image,
+            kind,
+        )
+        if annotation_issues:
+            raise RuntimeError(
+                f"manual annotation validation failed for {image_path}: "
+                + "; ".join(annotation_issues)
+            )
         if any(name == "foreign_object" for name, _ in labels):
             cloth_positive += 1
-        split = _split_name(index, len(organized))
+        split = split_assignments[image_path]
         stem = f"{image_path.parent.name}_{image_path.stem}".replace(" ", "_")
         dst_image = dataset_root / "images" / split / f"{stem}{image_path.suffix.lower()}"
         dst_label = dataset_root / "labels" / split / f"{stem}.txt"
@@ -346,7 +438,17 @@ def main() -> None:
         _write_label(dst_label, lines)
         field_sidecar = image_path.with_suffix(image_path.suffix + ".json")
         field_sidecar.write_text(
-            json.dumps({"annotations": annotation_boxes}, ensure_ascii=False, indent=2),
+            json.dumps(
+                {
+                    "annotations": annotation_boxes,
+                    "annotation_source": (
+                        "marked_companion" if marked_path is not None else "automatic"
+                    ),
+                    "marked_companion": str(marked_path) if marked_path else None,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
             encoding="utf-8",
         )
         manifest.append(
@@ -358,6 +460,9 @@ def main() -> None:
                 "height": height,
                 "kind": kind,
                 "label_count": len(lines),
+                "annotation_source": (
+                    "marked_companion" if marked_path is not None else "automatic"
+                ),
             }
         )
 
