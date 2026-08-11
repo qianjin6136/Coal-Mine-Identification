@@ -57,7 +57,12 @@ class UltralyticsDetector:
         self.device = device
 
     def detect(
-        self, image_path: Path, metadata: CaptureMetadata, frame_index: int
+        self,
+        image_path: Path,
+        metadata: CaptureMetadata,
+        frame_index: int,
+        *,
+        allowed_types: set[str] | None = None,
     ) -> list[Detection]:
         predict_options: dict[str, Any] = {
             "source": str(image_path),
@@ -66,6 +71,21 @@ class UltralyticsDetector:
         }
         if self.device is not None:
             predict_options["device"] = self.device
+        if allowed_types is not None:
+            model_names = self.model.names
+            name_items = (
+                model_names.items()
+                if isinstance(model_names, Mapping)
+                else enumerate(model_names)
+            )
+            class_indexes = [
+                int(index)
+                for index, model_name in name_items
+                if self._configured_type(str(model_name)) in allowed_types
+            ]
+            if not class_indexes:
+                return []
+            predict_options["classes"] = class_indexes
         predictions = self.model.predict(
             **predict_options,
         )
@@ -95,3 +115,11 @@ class UltralyticsDetector:
                 )
             )
         return detections
+
+    def _configured_type(self, model_name: str) -> str:
+        config = self.class_config.get(model_name, {})
+        return str(
+            config.get("type")
+            or config.get("id")
+            or model_name.split("_", 1)[0]
+        )

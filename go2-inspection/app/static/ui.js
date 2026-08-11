@@ -7,13 +7,14 @@ const MODULE_LABELS = {
 };
 
 const MODULE_DESCRIPTIONS = {
-  station_number: "自动识别编号牌；支持人工输入 1–16；按编号规则判定布条",
-  indicator_lights: "自动识别红绿灯和数字表位置；具体读数在批次中人工录入",
-  analog_meter: "自动检出三块指针表；具体读数在批次中人工录入",
+  station_number: "自动识别编号牌。",
+  indicator_lights: "自动识别红绿灯和数字表位置。",
+  analog_meter: "自动检出三块指针表。",
 };
 
 const MODULE_RESULT_LABELS = {
   ...MODULE_LABELS,
+  coal_rule: "煤堆判定",
   cloth_rule: "皮带布条判定",
 };
 
@@ -54,6 +55,7 @@ const REASON_LABELS = {
   station_number_outside_allowed_range: "工位编号不在当前模型支持范围内",
   station_marker_not_detected: "YOLO 未检测到编号牌，未执行编号读取",
   station_number_unreadable_for_cloth_rule: "编号不可读，无法应用布条编号规则",
+  station_number_unreadable_for_coal_rule: "编号不可读，无法应用煤堆编号规则",
   invalid_station_marker_bbox: "YOLO 编号牌目标框无效",
   no_confirmed_frame_readings: "没有获得可信的数字表读数",
   normal_and_abnormal_reference_images_are_not_available: "缺少正常与异常参考图",
@@ -216,13 +218,36 @@ function offlineBatchCard(batch) {
   const metrics = document.createElement("div");
   metrics.className = "batch-metrics";
   const finished = Number(batch.capture_succeeded || 0) + Number(batch.capture_failed || 0);
+  const gasAnalysis = batch.gas_analysis || null;
   metrics.append(
     batchMetric("可见光抓拍", `${finished} / ${batch.capture_total || 0}`,
       `${batch.capture_failed || 0} 个失败`),
-    batchMetric("气体记录", String(batch.gas_row_count || 0), "已归档，待模块分析"),
-    batchMetric("红外热像", String(batch.thermal_frame_count || 0), "上位机按最高温 > 65℃ 判定"),
+    batchMetric(
+      "气体记录",
+      gasAnalysis ? gasStatusLabel(gasAnalysis.status) : String(batch.gas_row_count || 0),
+      gasAnalysis
+        ? `按通道汇总：有效记录 ${gasAnalysis.normal_count || 0}，报警记录 ${gasAnalysis.abnormal_count || 0}`
+        : "导入后按气体通道独立汇总有效读数与报警状态",
+    ),
+    batchMetric("红外热像", String(batch.thermal_frame_count || 0), "最高温 ≥ 45℃ 判定为异常"),
   );
   card.appendChild(metrics);
+
+  if (gasAnalysis && (gasAnalysis.abnormal_events || []).length) {
+    const events = document.createElement("ul");
+    events.className = "batch-gas-events";
+    gasAnalysis.abnormal_events.slice(0, 3).forEach((event) => {
+      const item = document.createElement("li");
+      item.textContent = `气体异常 ${formatDate(event.timestamp)}：${event.data}`;
+      events.appendChild(item);
+    });
+    if (gasAnalysis.abnormal_events.length > 3) {
+      const remainder = document.createElement("li");
+      remainder.textContent = `另有 ${gasAnalysis.abnormal_events.length - 3} 条气体异常记录`;
+      events.appendChild(remainder);
+    }
+    card.appendChild(events);
+  }
 
   const progressCopy = document.createElement("div");
   progressCopy.className = "batch-progress-copy";
@@ -274,12 +299,6 @@ function offlineBatchCard(batch) {
     results.textContent = "查看结果";
     results.addEventListener("click", () => showBatchResults(batch.batch_id));
     actions.appendChild(results);
-    const readings = document.createElement("button");
-    readings.className = "button button-quiet compact";
-    readings.type = "button";
-    readings.textContent = "录入仪表读数";
-    readings.addEventListener("click", () => toggleBatchReadings(card, batch.batch_id));
-    actions.appendChild(readings);
   }
   if (batch.report_available) {
     const report = document.createElement("a");
@@ -312,8 +331,48 @@ function offlineBatchCard(batch) {
   ) {
     actions.appendChild(batchActionButton(batch, "retry", "重试失败项", acting));
   }
+  if (batch.status !== "discovered") {
+    const remove = document.createElement("button");
+    remove.className = "button button-danger compact";
+    remove.type = "button";
+    remove.textContent = acting ? "正在删除…" : "删除批次";
+    remove.disabled = acting || ["queued", "running"].includes(batch.status);
+    remove.title = remove.disabled && ["queued", "running"].includes(batch.status)
+      ? "等待批次处理结束后再删除" : "删除系统记录和内部归档，保留收件箱源文件";
+    remove.addEventListener("click", () => deleteOfflineBatch(batch));
+    actions.appendChild(remove);
+  }
   if (actions.childElementCount) card.appendChild(actions);
   return card;
+}
+
+async function deleteOfflineBatch(batch) {
+  const batchId = batch.batch_id;
+  if (state.batchActions.has(batchId)) return;
+  const confirmed = window.confirm(
+    `确定删除批次 ${batchId}？系统数据库记录、巡检图片和内部传感器归档将被永久删除；dataset_inbox 源文件会保留。`,
+  );
+  if (!confirmed) return;
+  state.batchActions.add(batchId);
+  renderOfflineBatches();
+  try {
+    const payload = await apiFetch(
+      `/api/v1/offline-batches/${encodeURIComponent(batchId)}`,
+      {method: "DELETE"},
+    );
+    const warningCount = (payload.cleanup_warnings || []).length;
+    showToast(
+      warningCount
+        ? `批次已删除，但有 ${warningCount} 个内部文件未能清理`
+        : "批次及内部归档已删除；收件箱源文件已保留",
+      warningCount > 0,
+    );
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    state.batchActions.delete(batchId);
+    await loadMonitoring();
+  }
 }
 
 async function toggleBatchReadings(card, batchId) {
@@ -445,6 +504,12 @@ function batchMetric(labelText, valueText, noteText) {
   note.textContent = noteText;
   item.append(label, value, note);
   return item;
+}
+
+function gasStatusLabel(status) {
+  if (status === "normal") return "正常";
+  if (status === "abnormal") return "异常";
+  return "需复核";
 }
 
 function batchProgressText(batch) {
@@ -796,6 +861,13 @@ function renderRuntimeSettings(payload) {
   renderInferenceMode(payload);
   setRangeValue("detector-confidence", current.detector.confidence);
   setRangeValue("fusion-iou", current.pipeline.fusion_iou);
+  byId("coal-stations").value = (current.coal_rule?.station_numbers || []).join(", ");
+  byId("cloth-stations").value = (current.cloth_rule?.station_numbers || []).join(", ");
+  byId("report-digital-reading").value = current.report_readings?.digital_meter || "";
+  const analogReadings = current.report_readings?.analog_meters || [null, null, null];
+  [1, 2, 3].forEach((index) => {
+    byId(`report-analog-${index}`).value = analogReadings[index - 1] || "";
+  });
   renderModules(current, payload.module_status);
   markSettingsSaved();
   renderImages();
@@ -896,21 +968,6 @@ function renderModules(current, statuses) {
     const track = document.createElement("span");
     toggle.append(input, track);
     row.append(name, stateLabel, toggle);
-    if (moduleId === "station_number") {
-      const cloth = document.createElement("label");
-      cloth.className = "cloth-stations-field";
-      const caption = document.createElement("span");
-      caption.textContent = "布条编号";
-      const field = document.createElement("input");
-      field.id = "cloth-stations";
-      field.type = "text";
-      field.inputMode = "numeric";
-      field.placeholder = "例如：2, 11, 16";
-      field.value = (current.cloth_rule?.station_numbers || []).join(", ");
-      field.addEventListener("input", markSettingsDirty);
-      cloth.append(caption, field);
-      row.appendChild(cloth);
-    }
     list.appendChild(row);
   });
 }
@@ -957,19 +1014,28 @@ function currentSettingsPatch() {
   return {
     detector: {confidence: Number(byId("detector-confidence").value)},
     pipeline: {fusion_iou: Number(byId("fusion-iou").value)},
-    cloth_rule: {station_numbers: parseStationNumberList(byId("cloth-stations").value)},
+    coal_rule: {
+      station_numbers: parseStationNumberList(byId("coal-stations").value, "煤堆"),
+    },
+    cloth_rule: {
+      station_numbers: parseStationNumberList(byId("cloth-stations").value, "布条"),
+    },
+    report_readings: {
+      digital_meter: byId("report-digital-reading").value,
+      analog_meters: [1, 2, 3].map((index) => byId(`report-analog-${index}`).value),
+    },
     modules,
   };
 }
 
-function parseStationNumberList(rawValue) {
+function parseStationNumberList(rawValue, label) {
   const text = String(rawValue || "").trim();
   if (!text) return [];
   const values = text.split(/[,，\s]+/).filter(Boolean).map((token) => {
-    if (!/^\d+$/.test(token)) throw new Error(`布条编号“${token}”不是有效数字`);
+    if (!/^\d+$/.test(token)) throw new Error(`${label}编号“${token}”不是有效数字`);
     const value = Number(token);
     if (!Number.isInteger(value) || value < 1 || value > 16) {
-      throw new Error("布条编号必须在 1–16 之间");
+      throw new Error(`${label}编号必须在 1–16 之间`);
     }
     return value;
   });
@@ -995,7 +1061,7 @@ async function saveRuntimeSettings() {
       body: JSON.stringify(currentSettingsPatch()),
     });
     renderRuntimeSettings(payload);
-    showToast("参数已保存，新任务将使用当前配置");
+    showToast("参数已保存；编号规则用于新任务，仪表读数已用于所有后续报告");
     await loadHealth();
   } catch (error) {
     showToast(error.message, true);
@@ -1005,7 +1071,7 @@ async function saveRuntimeSettings() {
 }
 
 async function resetRuntimeSettings() {
-  if (!window.confirm("恢复项目默认参数？已处理的历史结果不会自动重跑。")) return;
+  if (!window.confirm("恢复项目默认参数？历史识别结果不会自动重跑，报告读数也会恢复默认值。")) return;
   const button = byId("reset-settings");
   button.disabled = true;
   try {
@@ -1279,10 +1345,17 @@ async function deleteRecords(captureIds) {
   const results = await Promise.allSettled(uniqueIds.map((captureId) =>
     apiFetch(`/api/v1/captures/${encodeURIComponent(captureId)}`, {
       method: "DELETE",
-    }).then(() => captureId)));
-  const deletedIds = results
+    }).then((payload) => ({captureId, payload}))));
+  const successful = results
     .filter((result) => result.status === "fulfilled")
     .map((result) => result.value);
+  const deletedIds = successful.map((result) => result.captureId);
+  const cleanupWarnings = successful.flatMap(
+    (result) => result.payload.cleanup_warnings || [],
+  );
+  const deletedBatchCount = new Set(successful.flatMap(
+    (result) => result.payload.deleted_batch_ids || [],
+  )).size;
   const failures = results.filter((result) => result.status === "rejected");
   deletedIds.forEach((captureId) => state.selectedRecordIds.delete(captureId));
   if (state.selectedCaptureId && deletedIds.includes(state.selectedCaptureId)) {
@@ -1291,7 +1364,14 @@ async function deleteRecords(captureIds) {
   state.deletingRecords = false;
   await loadMonitoring();
   if (deletedIds.length > 0) {
-    showToast(`已删除 ${deletedIds.length} 条巡检任务`);
+    const batchMessage = deletedBatchCount > 0
+      ? `，并清理 ${deletedBatchCount} 个已空批次` : "";
+    showToast(
+      cleanupWarnings.length > 0
+        ? `已删除 ${deletedIds.length} 条巡检任务${batchMessage}，但有 ${cleanupWarnings.length} 个内部文件未清理`
+        : `已删除 ${deletedIds.length} 条巡检任务${batchMessage}`,
+      cleanupWarnings.length > 0,
+    );
   }
   if (failures.length > 0) {
     const message = failures[0].reason instanceof Error
@@ -1581,6 +1661,9 @@ function moduleResultText(moduleId, result) {
   }
   if (moduleId === "cloth_rule" && typeof result.present === "boolean") {
     return result.present ? "编号命中：判定有布条" : "编号未命中：判定无布条";
+  }
+  if (moduleId === "coal_rule" && typeof result.present === "boolean") {
+    return result.present ? "编号命中：判定有煤堆" : "编号未命中：判定无煤堆";
   }
   const objects = result.objects ?? result.meters;
   if (Array.isArray(objects)) return `识别目标：${objects.length} 个`;
@@ -2011,6 +2094,14 @@ function bindEvents() {
       markSettingsDirty();
     });
   });
+  [
+    "coal-stations",
+    "cloth-stations",
+    "report-digital-reading",
+    "report-analog-1",
+    "report-analog-2",
+    "report-analog-3",
+  ].forEach((id) => byId(id).addEventListener("input", markSettingsDirty));
   byId("save-settings").addEventListener("click", saveRuntimeSettings);
   byId("reset-settings").addEventListener("click", resetRuntimeSettings);
   byId("mode-noop").addEventListener("click", () => switchInferenceMode("noop"));

@@ -3,6 +3,18 @@
     "enabled": true,
     "station_numbers": []
   },
+  "coal_rule": {
+    "enabled": true,
+    "station_numbers": []
+  },
+  "report_readings": {
+    "digital_meter": null,
+    "analog_meters": [null, null, null]
+  },
+  "visual_sequence": {
+    "station_timeout_seconds": 20.0,
+    "station_one_confidence": 0.46
+  },
   "station_number": {
     "enabled": true,
     "training_enabled": true,

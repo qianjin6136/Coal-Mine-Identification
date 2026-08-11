@@ -89,10 +89,21 @@ class InspectionService:
 
         return self.repository.delete_capture(capture_id)
 
+    def reset_visual_sequence(self, batch_id: str) -> None:
+        with self._runtime_lock:
+            self.pipeline.reset_visual_sequence(batch_id)
+
     def list_offline_batches(self) -> dict[str, Any]:
         if self.offline_batches is None:
             raise ValidationError("offline batch service is not configured")
         return self.offline_batches.discover_batches()
+
+    def delete_offline_batch(self, batch_id: str) -> dict[str, Any]:
+        """删除已登记批次及系统内部归档，保留收件箱源文件。"""
+
+        if self.offline_batches is None:
+            raise ValidationError("offline batch service is not configured")
+        return self.repository.delete_offline_batch(batch_id)
 
     def queue_offline_batch(self, batch_id: str) -> dict[str, Any]:
         if self.offline_batches is None:
@@ -242,7 +253,14 @@ class InspectionService:
             raise ReportNotReadyError("offline batch detection is not complete")
         if not batch.get("report_confirmed_at"):
             raise ReportNotReadyError("offline batch report has not been confirmed")
-        report = build_batch_report(self.repository, batch_id)
+        report_readings = (
+            self.runtime_settings.snapshot().get("report_readings", {})
+            if self.runtime_settings is not None
+            else {}
+        )
+        report = build_batch_report(
+            self.repository, batch_id, report_readings=report_readings
+        )
         return render_report_docx(report)
 
     def list_captures(
@@ -335,7 +353,7 @@ class InspectionService:
         capture_id: str,
         payload: Mapping[str, Any],
     ) -> dict[str, Any]:
-        """人工设置或恢复编号模块结果，同时重算布条编号规则。"""
+        """人工设置或恢复编号模块结果，同时重算煤堆和布条编号规则。"""
 
         existing = self.repository.get_capture(capture_id)
         result = existing.get("result")
@@ -383,13 +401,21 @@ class InspectionService:
             warnings.append("station_number_manually_overridden")
             audit_reason = reason or f"人工确认编号为 {int(number)}"
 
-        station_numbers = self._cloth_station_numbers(result)
+        cloth_station_numbers = self._rule_station_numbers(result, "cloth_rule")
+        coal_station_numbers = self._rule_station_numbers(result, "coal_rule")
         if station.get("status") == "confirmed" and station.get("number") is not None:
             effective_number = int(station["number"])
             modules["cloth_rule"] = {
                 "enabled": True,
                 "status": "confirmed",
-                "present": effective_number in station_numbers,
+                "present": effective_number in cloth_station_numbers,
+                "station_number": effective_number,
+                "source": "station_number_rule",
+            }
+            modules["coal_rule"] = {
+                "enabled": True,
+                "status": "confirmed",
+                "present": effective_number in coal_station_numbers,
                 "station_number": effective_number,
                 "source": "station_number_rule",
             }
@@ -399,6 +425,13 @@ class InspectionService:
                 "status": "unavailable",
                 "present": None,
                 "reason": "station_number_unreadable_for_cloth_rule",
+                "source": "station_number_rule",
+            }
+            modules["coal_rule"] = {
+                "enabled": True,
+                "status": "unavailable",
+                "present": None,
+                "reason": "station_number_unreadable_for_coal_rule",
                 "source": "station_number_rule",
             }
         corrected_result = {**result, "modules": modules, "warnings": warnings}
@@ -411,12 +444,14 @@ class InspectionService:
         )
         return self.get_capture(capture_id)
 
-    def _cloth_station_numbers(self, result: Mapping[str, Any]) -> set[int]:
+    def _rule_station_numbers(
+        self, result: Mapping[str, Any], section: str
+    ) -> set[int]:
         parameters = result.get("processing_parameters")
-        cloth = parameters.get("cloth_rule") if isinstance(parameters, Mapping) else None
-        values = cloth.get("station_numbers") if isinstance(cloth, Mapping) else None
+        rule = parameters.get(section) if isinstance(parameters, Mapping) else None
+        values = rule.get("station_numbers") if isinstance(rule, Mapping) else None
         if not isinstance(values, list) and self.runtime_settings is not None:
-            values = self.runtime_settings.snapshot().get("cloth_rule", {}).get(
+            values = self.runtime_settings.snapshot().get(section, {}).get(
                 "station_numbers", []
             )
         return {int(value) for value in values or []}

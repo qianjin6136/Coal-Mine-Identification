@@ -81,6 +81,13 @@ class RuntimeSettingsManager:
         try:
             migrated = deepcopy(dict(raw))
             retired_present = False
+            legacy_coal = migrated.get("coal_presence")
+            if isinstance(legacy_coal, Mapping) and "coal_rule" not in migrated:
+                migrated["coal_rule"] = {
+                    "station_numbers": list(
+                        legacy_coal.get("abnormal_station_numbers", [])
+                    )
+                }
             for section in RETIRED_SETTING_SECTIONS:
                 if section in migrated:
                     retired_present = True
@@ -118,12 +125,15 @@ class RuntimeSettingsManager:
         expected = {
             "detector": {"confidence", "mode"},
             "pipeline": {"fusion_iou"},
+            "coal_rule": {"station_numbers"},
             "cloth_rule": {"station_numbers"},
+            "report_readings": {"digital_meter", "analog_meters"},
             "modules": set(MODULE_IDS),
         }
         if set(settings) != set(expected):
             raise ValidationError(
-                "runtime settings must contain detector, pipeline, cloth_rule and modules"
+                "runtime settings must contain detector, pipeline, coal_rule, "
+                "cloth_rule, report_readings and modules"
             )
         for section, keys in expected.items():
             value = settings.get(section)
@@ -141,7 +151,9 @@ class RuntimeSettingsManager:
         allowed = {
             "detector": {"confidence", "mode"},
             "pipeline": {"fusion_iou"},
+            "coal_rule": {"station_numbers"},
             "cloth_rule": {"station_numbers"},
+            "report_readings": {"digital_meter", "analog_meters"},
             "modules": set(MODULE_IDS),
         }
         unknown_sections = set(patch) - set(allowed)
@@ -177,9 +189,21 @@ class RuntimeSettingsManager:
             settings["pipeline"]["fusion_iou"],
             "pipeline.fusion_iou",
         )
-        station_numbers = _station_number_list(
-            settings["cloth_rule"]["station_numbers"]
+        coal_station_numbers = _station_number_list(
+            settings["coal_rule"]["station_numbers"], "coal_rule"
         )
+        cloth_station_numbers = _station_number_list(
+            settings["cloth_rule"]["station_numbers"], "cloth_rule"
+        )
+        report_readings = settings["report_readings"]
+        digital_meter = _reading_text(
+            report_readings["digital_meter"], "report_readings.digital_meter"
+        )
+        analog_meters = report_readings["analog_meters"]
+        if not isinstance(analog_meters, list) or len(analog_meters) != 3:
+            raise ValidationError(
+                "report_readings.analog_meters must contain exactly 3 values"
+            )
         modules: dict[str, bool] = {}
         for module_id in MODULE_IDS:
             enabled = settings["modules"][module_id]
@@ -192,7 +216,15 @@ class RuntimeSettingsManager:
                 "confidence": detector_confidence,
             },
             "pipeline": {"fusion_iou": fusion_iou},
-            "cloth_rule": {"station_numbers": station_numbers},
+            "coal_rule": {"station_numbers": coal_station_numbers},
+            "cloth_rule": {"station_numbers": cloth_station_numbers},
+            "report_readings": {
+                "digital_meter": digital_meter,
+                "analog_meters": [
+                    _reading_text(value, f"report_readings.analog_meters[{index}]")
+                    for index, value in enumerate(analog_meters)
+                ],
+            },
             "modules": modules,
         }
 
@@ -206,15 +238,26 @@ def build_runtime_defaults(
 ) -> dict[str, Any]:
     """从项目默认配置提取 UI 允许调整的安全子集。"""
 
+    coal_config = module_config.get("coal_rule", {})
     cloth_config = module_config.get("cloth_rule", {})
+    reading_config = module_config.get("report_readings", {})
     return {
         "detector": {
             "mode": detector_mode,
             "confidence": detector_confidence,
         },
         "pipeline": {"fusion_iou": fusion_iou},
+        "coal_rule": {
+            "station_numbers": list(coal_config.get("station_numbers", []))
+        },
         "cloth_rule": {
             "station_numbers": list(cloth_config.get("station_numbers", []))
+        },
+        "report_readings": {
+            "digital_meter": reading_config.get("digital_meter"),
+            "analog_meters": list(
+                reading_config.get("analog_meters", [None, None, None])
+            ),
         },
         "modules": {
             module_id: bool(
@@ -247,18 +290,36 @@ def merge_module_runtime_settings(
         cloth = {}
         merged["cloth_rule"] = cloth
     cloth["station_numbers"] = runtime["cloth_rule"]["station_numbers"]
+    coal = merged.setdefault("coal_rule", {})
+    if not isinstance(coal, dict):
+        coal = {}
+        merged["coal_rule"] = coal
+    coal["station_numbers"] = runtime["coal_rule"]["station_numbers"]
     return merged
 
 
-def _station_number_list(value: Any) -> list[int]:
+def _station_number_list(value: Any, section: str) -> list[int]:
     if not isinstance(value, list):
-        raise ValidationError("cloth_rule.station_numbers must be a list")
+        raise ValidationError(f"{section}.station_numbers must be a list")
     normalized: list[int] = []
     for item in value:
         if isinstance(item, bool) or not isinstance(item, int) or not 1 <= item <= 16:
-            raise ValidationError("cloth station numbers must be integers between 1 and 16")
+            raise ValidationError(
+                f"{section} station numbers must be integers between 1 and 16"
+            )
         normalized.append(item)
     return sorted(set(normalized))
+
+
+def _reading_text(value: Any, name: str) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if len(text) > 64:
+        raise ValidationError(f"{name} must be at most 64 characters")
+    return text
 
 
 def _bounded_float(value: Any, name: str) -> float:

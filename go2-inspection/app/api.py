@@ -83,6 +83,17 @@ def create_app() -> FastAPI:
         except InspectionError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.delete("/api/v1/offline-batches/{batch_id}")
+    def delete_offline_batch(batch_id: str) -> dict[str, object]:
+        try:
+            return service.delete_offline_batch(batch_id)
+        except CaptureNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="offline batch not found") from exc
+        except BatchStateConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except InspectionError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/api/v1/offline-batches/{batch_id}/import")
     def import_offline_batch(batch_id: str) -> dict[str, object]:
         try:
@@ -273,6 +284,8 @@ def create_app() -> FastAPI:
             return service.delete_capture(capture_id)
         except CaptureNotFoundError as exc:
             raise HTTPException(status_code=404, detail="capture not found") from exc
+        except BatchStateConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.patch("/api/v1/results/{capture_id}/correction")
     def correct_result(

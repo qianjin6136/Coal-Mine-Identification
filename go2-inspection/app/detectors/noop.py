@@ -13,6 +13,12 @@ class NoopDetector:
     configured = False
 
     def detect(
-        self, image_path: Path, metadata: CaptureMetadata, frame_index: int
+        self,
+        image_path: Path,
+        metadata: CaptureMetadata,
+        frame_index: int,
+        *,
+        allowed_types: set[str] | None = None,
     ) -> list[Detection]:
+        del allowed_types
         return []

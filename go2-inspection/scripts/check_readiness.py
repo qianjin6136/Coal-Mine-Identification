@@ -59,7 +59,7 @@ def main() -> None:
     add(
         "pending_field_samples",
         "warning",
-        "仍需 5 类巡检标牌、彩色布条与空皮带、红绿灯和损坏托辊样本",
+        "仍需红绿灯和损坏托辊现场样本",
     )
 
     add(

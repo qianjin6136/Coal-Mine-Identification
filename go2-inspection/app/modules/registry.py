@@ -10,6 +10,7 @@ from ..domain import CaptureMetadata
 from ..errors import ConfigurationError
 from .analog_meter import AnalogMeterModule
 from .base import InspectionModule, ModuleContext
+from .coal_rule import CoalRuleModule
 from .cloth_rule import ClothRuleModule
 from .indicator_lights import IndicatorLightsModule
 from .station_number import StationNumberModule
@@ -18,8 +19,16 @@ from .station_number import StationNumberModule
 class ModuleRegistry:
     """保持固定模块顺序并隔离每个模块的错误。"""
 
-    def __init__(self, modules: Sequence[InspectionModule]) -> None:
+    def __init__(
+        self,
+        modules: Sequence[InspectionModule],
+        *,
+        station_timeout_seconds: float = 20.0,
+        station_one_confidence: float = 0.46,
+    ) -> None:
         self.modules = tuple(modules)
+        self.station_timeout_seconds = float(station_timeout_seconds)
+        self.station_one_confidence = float(station_one_confidence)
 
     def describe(self, *, detector_configured: bool) -> dict[str, dict[str, Any]]:
         """返回无需抓拍即可查看的模块启用/就绪状态。"""
@@ -66,6 +75,7 @@ class ModuleRegistry:
         objects: Sequence[dict[str, Any]],
         *,
         detector_configured: bool,
+        enabled_module_ids: set[str] | None = None,
     ) -> dict[str, dict[str, Any]]:
         context = ModuleContext(
             metadata=metadata,
@@ -75,8 +85,18 @@ class ModuleRegistry:
         )
         results: dict[str, dict[str, Any]] = {}
         for module in self.modules:
+            if (
+                enabled_module_ids is not None
+                and module.module_id not in enabled_module_ids
+            ):
+                results[module.module_id] = {
+                    "enabled": True,
+                    "status": "skipped",
+                    "reason": "inactive_visual_sequence_phase",
+                }
+                continue
             try:
-                if isinstance(module, ClothRuleModule):
+                if isinstance(module, (CoalRuleModule, ClothRuleModule)):
                     results[module.module_id] = module.run(
                         context, results.get("station_number")
                     )
@@ -113,11 +133,21 @@ def build_module_registry_from_config(
 ) -> ModuleRegistry:
     """从已合并的配置快照构建模块，供运行时热更新使用。"""
 
+    sequence = config.get("visual_sequence", {})
+    if not isinstance(sequence, Mapping):
+        sequence = {}
     return ModuleRegistry(
         [
             StationNumberModule(config.get("station_number", {}), project_root),
+            CoalRuleModule(config.get("coal_rule", {})),
             ClothRuleModule(config.get("cloth_rule", {})),
             IndicatorLightsModule(config.get("indicator_lights", {})),
             AnalogMeterModule(config.get("analog_meter", {})),
-        ]
+        ],
+        station_timeout_seconds=float(
+            sequence.get("station_timeout_seconds", 20.0)
+        ),
+        station_one_confidence=float(
+            sequence.get("station_one_confidence", 0.46)
+        ),
     )

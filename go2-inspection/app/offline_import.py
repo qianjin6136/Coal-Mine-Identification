@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -19,6 +19,7 @@ from PIL import Image
 
 from .domain import CaptureMetadata, RobotPose
 from .errors import CaptureNotFoundError, ValidationError
+from .gas_analysis import analyze_gas_samples, normalize_overall_gas_status
 from .storage import CaptureRepository, validate_image_bytes
 from .thermal_analysis import THERMAL_STATS_METADATA_KEY, parse_thermal_stats
 
@@ -165,6 +166,7 @@ class OfflineBatchManager:
             missing["source_available"] = False
             result.append(missing)
         result.sort(key=lambda item: str(item["batch_id"]), reverse=True)
+        result = [self._attach_gas_analysis(item) for item in result]
         return {"inbox_path": str(self.inbox_root), "items": result}
 
     def queue_import(self, batch_id: str) -> dict[str, Any]:
@@ -172,22 +174,31 @@ class OfflineBatchManager:
 
         source = self._resolve_batch_source(batch_id)
         if self.repository.offline_batch_exists(batch_id):
-            return self.repository.get_offline_batch(batch_id)
-        plan = self._preflight(source)
-        try:
-            batch = self.repository.create_offline_batch(
-                batch_id,
-                source,
-                plan["items"],
-                gas_row_count=plan["gas_row_count"],
-                thermal_frame_count=plan["thermal_frame_count"],
-                diagnostics=plan["diagnostics"],
-            )
-        except ValidationError:
-            if not self.repository.offline_batch_exists(batch_id):
-                raise
             batch = self.repository.get_offline_batch(batch_id)
-        return batch
+        else:
+            plan = self._preflight(source)
+            try:
+                batch = self.repository.create_offline_batch(
+                    batch_id,
+                    source,
+                    plan["items"],
+                    gas_row_count=plan["gas_row_count"],
+                    thermal_frame_count=plan["thermal_frame_count"],
+                    diagnostics=plan["diagnostics"],
+                )
+            except ValidationError:
+                if not self.repository.offline_batch_exists(batch_id):
+                    raise
+                batch = self.repository.get_offline_batch(batch_id)
+        if batch.get("sensor_status") not in {"completed", "running"}:
+            self.repository.mark_sensor_import_running(batch_id)
+            try:
+                self._archive_sensors(batch_id, source)
+            except Exception as exc:
+                self.repository.mark_sensor_import_failed(batch_id, str(exc))
+        return self._attach_gas_analysis(
+            self.repository.get_offline_batch(batch_id)
+        )
 
     def confirm_detection(self, batch_id: str) -> dict[str, Any]:
         batch = self.repository.confirm_offline_batch_detection(batch_id)
@@ -200,7 +211,17 @@ class OfflineBatchManager:
         return self.repository.confirm_offline_batch_report(batch_id)
 
     def get_batch(self, batch_id: str) -> dict[str, Any]:
-        return self.repository.get_offline_batch(batch_id)
+        return self._attach_gas_analysis(
+            self.repository.get_offline_batch(batch_id)
+        )
+
+    def _attach_gas_analysis(self, batch: Mapping[str, Any]) -> dict[str, Any]:
+        result = dict(batch)
+        if result.get("sensor_status") == "completed":
+            result["gas_analysis"] = analyze_gas_samples(
+                self.repository.sensor_samples_for_batch(str(result["batch_id"]))
+            )
+        return result
 
     def retry_batch(self, batch_id: str) -> dict[str, Any]:
         self._resolve_batch_source(batch_id)
@@ -222,6 +243,7 @@ class OfflineBatchManager:
                 except Exception as exc:
                     self.repository.mark_sensor_import_failed(batch_id, str(exc))
 
+            self.inspection_service.reset_visual_sequence(batch_id)
             for item in self.repository.pending_offline_items(batch_id):
                 if self._stop_event.is_set():
                     self.repository.requeue_running_offline_batch(batch_id)
@@ -232,6 +254,10 @@ class OfflineBatchManager:
                 )
                 try:
                     package = self._load_package(source, relative_path)
+                    package = replace(
+                        package,
+                        metadata=replace(package.metadata, batch_id=batch_id),
+                    )
                     planned_id = item.get("capture_id")
                     if planned_id and planned_id != package.metadata.capture_id:
                         raise ValidationError(
@@ -513,6 +539,13 @@ class OfflineBatchManager:
     @staticmethod
     def _normalize_gas_row(row: Mapping[str, Any]) -> dict[str, Any]:
         original_row = dict(row)
+        final_column_name = str(next(reversed(original_row.keys()), "")).strip().lower()
+        final_column_value = next(reversed(original_row.values()), "")
+        overall_status = (
+            normalize_overall_gas_status(final_column_value)
+            if final_column_name in {"状态", "status", "result", "结果"}
+            else None
+        )
         if "时间" in row:
             status = str(row.get("状态", "")).strip()
             translated: dict[str, Any] = {
@@ -539,6 +572,7 @@ class OfflineBatchManager:
             "sample_type": "gas",
             "captured_at": timestamp,
             "sample_id": normalized_id,
+            "gas_overall_status": overall_status,
             "gas_error": str(row.get("error", "")).strip() or None,
             "raw_row_json": json.dumps(original_row, ensure_ascii=False),
         }
@@ -558,8 +592,9 @@ class OfflineBatchManager:
             result[f"{channel}_unit"] = (
                 str(row.get(f"{channel}_unit", "")).strip() or None
             )
+            raw_status = row.get(f"{channel}_status")
             result[f"{channel}_status"] = (
-                str(row.get(f"{channel}_status", "")).strip() or None
+                str(raw_status).strip() if raw_status not in (None, "") else None
             )
         return result
 

@@ -193,9 +193,24 @@ main {
   font-size: 10px;
   line-height: 1.5;
 }
+.batch-gas-events {
+  margin: 10px 0 0;
+  padding: 8px 12px 8px 26px;
+  border-left: 3px solid var(--red);
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: 10px;
+  line-height: 1.55;
+}
 .batch-card-actions { justify-content: flex-end; gap: 7px; margin-top: 12px; }
 .batch-source-missing { margin: 9px 0 0; color: var(--red); font-size: 10px; }
 .sensor-module-note { margin: 15px 0 0; color: var(--muted); font-size: 11px; }
+.visual-sequence-note {
+  margin: 9px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
 
 .workspace-grid {
   display: grid;
@@ -478,6 +493,16 @@ main {
   flex: 1;
 }
 .setting-list { display: grid; align-content: start; gap: 14px; }
+.settings-subheading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+  color: var(--navy);
+}
+.settings-subheading strong { font-size: 13px; }
+.settings-subheading small { color: var(--muted); font-size: 11px; text-align: right; }
 .setting-control {
   display: grid;
   grid-template-columns: 1fr auto;

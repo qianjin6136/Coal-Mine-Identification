@@ -15,7 +15,12 @@ def _defaults() -> dict:
         fusion_iou=0.45,
         detector_mode="noop",
         module_config={
+            "coal_rule": {"station_numbers": [4]},
             "cloth_rule": {"station_numbers": [2, 11]},
+            "report_readings": {
+                "digital_meter": None,
+                "analog_meters": [None, None, None],
+            },
             "station_number": {"enabled": True},
             "indicator_lights": {"enabled": True},
             "analog_meter": {"enabled": True},
@@ -31,16 +36,17 @@ class RuntimeSettingsTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def test_current_schema_does_not_expose_coal_settings(self) -> None:
+    def test_current_schema_exposes_coal_rule_but_not_legacy_module(self) -> None:
         path = self.root / "runtime_settings.json"
         manager = RuntimeSettingsManager(path, _defaults())
 
         self.assertNotIn("coal_presence", manager.snapshot())
         self.assertNotIn("coal_presence", manager.snapshot()["modules"])
         self.assertNotIn("digital_meter", manager.snapshot()["modules"])
+        self.assertEqual(manager.snapshot()["coal_rule"]["station_numbers"], [4])
         self.assertEqual(manager.snapshot()["cloth_rule"]["station_numbers"], [2, 11])
 
-    def test_coal_settings_patch_is_rejected(self) -> None:
+    def test_legacy_coal_settings_patch_is_rejected(self) -> None:
         manager = RuntimeSettingsManager(self.root / "settings.json", _defaults())
         with self.assertRaises(ValidationError):
             manager.update(
@@ -50,6 +56,7 @@ class RuntimeSettingsTests(unittest.TestCase):
     def test_legacy_coal_settings_are_removed_and_persisted(self) -> None:
         path = self.root / "runtime_settings.json"
         legacy = _defaults()
+        legacy.pop("coal_rule")
         legacy["coal_presence"] = {"abnormal_station_numbers": [2, 11]}
         legacy["modules"]["coal_presence"] = True
         path.write_text(json.dumps(legacy), encoding="utf-8")
@@ -58,9 +65,11 @@ class RuntimeSettingsTests(unittest.TestCase):
 
         self.assertNotIn("coal_presence", manager.snapshot())
         self.assertNotIn("coal_presence", manager.snapshot()["modules"])
+        self.assertEqual(manager.snapshot()["coal_rule"]["station_numbers"], [2, 11])
         persisted = json.loads(path.read_text(encoding="utf-8"))
         self.assertNotIn("coal_presence", persisted)
         self.assertNotIn("coal_presence", persisted["modules"])
+        self.assertEqual(persisted["coal_rule"]["station_numbers"], [2, 11])
 
     def test_reset_restores_current_schema(self) -> None:
         manager = RuntimeSettingsManager(self.root / "settings.json", _defaults())
@@ -78,6 +87,28 @@ class RuntimeSettingsTests(unittest.TestCase):
 
         with self.assertRaises(ValidationError):
             manager.update({"cloth_rule": {"station_numbers": [17]}})
+
+    def test_coal_numbers_and_global_readings_are_normalized(self) -> None:
+        manager = RuntimeSettingsManager(self.root / "settings.json", _defaults())
+
+        updated = manager.update(
+            {
+                "coal_rule": {"station_numbers": [16, 1, 16]},
+                "report_readings": {
+                    "digital_meter": " -12.36 V ",
+                    "analog_meters": ["0.25 MPa", "", "-0.1 MPa"],
+                },
+            }
+        )
+
+        self.assertEqual(updated["coal_rule"]["station_numbers"], [1, 16])
+        self.assertEqual(updated["report_readings"]["digital_meter"], "-12.36 V")
+        self.assertEqual(
+            updated["report_readings"]["analog_meters"],
+            ["0.25 MPa", None, "-0.1 MPa"],
+        )
+        with self.assertRaises(ValidationError):
+            manager.update({"report_readings": {"analog_meters": ["1", "2"]}})
 
 
 if __name__ == "__main__":

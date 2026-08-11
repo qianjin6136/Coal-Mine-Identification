@@ -8,6 +8,7 @@ from .runtime_settings import RETIRED_MODULE_IDS
 
 
 MODULE_NAMES = {
+    "coal_rule": "煤堆编号规则",
     "cloth_rule": "皮带布条编号规则",
     "station_number": "皮带编号识别",
     "indicator_lights": "红绿指示灯",
@@ -19,9 +20,10 @@ RETIRED_OBJECT_TYPES = {"tool", "safety_sign", "coal_pile"}
 
 _PRIMARY_PRIORITY = {
     "station_number": 0,
-    "cloth_rule": 1,
-    "indicator_lights": 2,
-    "analog_meter": 3,
+    "coal_rule": 1,
+    "cloth_rule": 2,
+    "indicator_lights": 3,
+    "analog_meter": 4,
     "manual_review": 5,
     "yolo": 6,
     "json_replay": 7,
@@ -86,12 +88,12 @@ def build_recognition_summary(
     raw_modules = result.get("modules")
     if isinstance(raw_modules, Mapping):
         for module_id, raw_module in raw_modules.items():
-            if str(module_id) in RETIRED_MODULE_IDS:
+            if str(module_id) in RETIRED_MODULE_IDS or module_id == "visual_sequence":
                 continue
             if not isinstance(raw_module, Mapping):
                 continue
             raw_status = str(raw_module.get("status") or "unknown")
-            if raw_status == "disabled" or raw_module.get("enabled") is False:
+            if raw_status in {"disabled", "skipped"} or raw_module.get("enabled") is False:
                 continue
             recognized = raw_status == "confirmed"
             value, display_value = _module_value(str(module_id), raw_module)
@@ -155,6 +157,9 @@ def _module_value(
         meters = result.get("meters")
         count = len(meters) if isinstance(meters, list) else 0
         return count, f"识别到 {count} 个指针表" if count else "未检测到指针表"
+    if module_id == "coal_rule":
+        present = result.get("present")
+        return present, "编号命中：有煤堆" if present else "编号未命中：无煤堆"
     if module_id in {"foreign_object", "cloth_rule"}:
         present = result.get("present")
         return present, "检测到异物/彩布" if present else "未检测到异物/彩布"

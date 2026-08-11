@@ -1,4 +1,4 @@
-"""热像温度元数据校验、编号关联与异常去重。"""
+"""热像温度元数据校验、编号关联与异常判定。"""
 
 from __future__ import annotations
 
@@ -18,8 +18,6 @@ THERMAL_SENSOR_WIDTH = 32
 THERMAL_SENSOR_HEIGHT = 24
 THERMAL_THRESHOLD_C = 45.0
 THERMAL_ASSOCIATION_WINDOW_SECONDS = 3.0
-THERMAL_COOLDOWN_SECONDS = 10.0
-THERMAL_ANOMALY_TYPE = "roller_stuck_overheat"
 CHINA_TIMEZONE = timezone(timedelta(hours=8))
 
 
@@ -41,7 +39,6 @@ class ThermalEvent:
     station_number: int | None
     station_capture_id: str | None
     association_delta_seconds: float | None
-    suppressed: bool
 
 
 @dataclass(frozen=True)
@@ -52,7 +49,6 @@ class ThermalAnalysis:
     maximum_c: float | None
     candidates: tuple[ThermalEvent, ...]
     events: tuple[ThermalEvent, ...]
-    suppressed_count: int
 
 
 def parse_thermal_stats(
@@ -112,9 +108,8 @@ def analyze_thermal_samples(
     *,
     threshold_c: float = THERMAL_THRESHOLD_C,
     association_window_seconds: float = THERMAL_ASSOCIATION_WINDOW_SECONDS,
-    cooldown_seconds: float = THERMAL_COOLDOWN_SECONDS,
 ) -> ThermalAnalysis:
-    """按最高温生成异常候选，关联最近编号并执行同编号冷却。"""
+    """按最高温生成异常候选，并关联最近的可信编号。"""
 
     recognized = _recognized_station_captures(captures)
     thermal_rows = [sample for sample in samples if sample.get("thermal_stored_path")]
@@ -131,14 +126,11 @@ def analyze_thermal_samples(
         readable.append((sample, maximum, captured_at))
 
     raw_candidates: list[tuple[Mapping[str, Any], float, datetime]] = [
-        item for item in readable if item[1] > threshold_c
+        item for item in readable if item[1] >= threshold_c
     ]
     raw_candidates.sort(key=lambda item: (item[2], str(item[0].get("sample_key") or "")))
 
     candidates: list[ThermalEvent] = []
-    events: list[ThermalEvent] = []
-    last_reported: dict[tuple[str, int], datetime] = {}
-    suppressed_count = 0
     for sample, maximum, captured_at in raw_candidates:
         visible_capture_id = str(sample.get("visible_capture_id") or "")
         station = (
@@ -149,16 +141,6 @@ def analyze_thermal_samples(
             )
         )
         station_number = station[1] if station is not None else None
-        key = (
-            (THERMAL_ANOMALY_TYPE, station_number)
-            if station_number is not None
-            else None
-        )
-        suppressed = False
-        if key is not None and key in last_reported:
-            suppressed = (
-                captured_at - last_reported[key]
-            ).total_seconds() < cooldown_seconds
         event = ThermalEvent(
             sample_key=str(sample.get("sample_key") or ""),
             captured_at=captured_at.isoformat(),
@@ -167,15 +149,8 @@ def analyze_thermal_samples(
             station_number=station_number,
             station_capture_id=station[2] if station is not None else None,
             association_delta_seconds=(station[0] if station is not None else None),
-            suppressed=suppressed,
         )
         candidates.append(event)
-        if suppressed:
-            suppressed_count += 1
-            continue
-        events.append(event)
-        if key is not None:
-            last_reported[key] = captured_at
 
     maximum_values = [item[1] for item in readable]
     return ThermalAnalysis(
@@ -184,8 +159,7 @@ def analyze_thermal_samples(
         unreadable_count=len(thermal_rows) - len(readable),
         maximum_c=max(maximum_values) if maximum_values else None,
         candidates=tuple(candidates),
-        events=tuple(events),
-        suppressed_count=suppressed_count,
+        events=tuple(candidates),
     )
 
 

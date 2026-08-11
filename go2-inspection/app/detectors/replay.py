@@ -20,7 +20,12 @@ class JsonReplayDetector:
     configured = True
 
     def detect(
-        self, image_path: Path, metadata: CaptureMetadata, frame_index: int
+        self,
+        image_path: Path,
+        metadata: CaptureMetadata,
+        frame_index: int,
+        *,
+        allowed_types: set[str] | None = None,
     ) -> list[Detection]:
         # 保留原图片扩展名再追加后缀，避免 JPG/PNG 同名时伴随文件冲突。
         sidecar = image_path.with_name(image_path.name + ".detections.json")
@@ -29,6 +34,12 @@ class JsonReplayDetector:
         raw = json.loads(sidecar.read_text(encoding="utf-8"))
         detections: list[Detection] = []
         for item in raw:
+            if (
+                allowed_types is not None
+                and str(item.get("type") or item.get("class")) not in allowed_types
+                and str(item.get("class")) not in allowed_types
+            ):
+                continue
             detections.append(
                 Detection(
                     type=str(item["type"]),

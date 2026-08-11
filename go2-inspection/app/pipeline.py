@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -32,17 +33,40 @@ class InspectionPipeline:
         self.fusion_iou = fusion_iou
         self.meter_processor = meter_processor
         self.module_registry = module_registry
+        self._visual_sequence_states: dict[str, dict[str, Any]] = {}
+
+    def reset_visual_sequence(self, batch_id: str) -> None:
+        """批次开始或重试时，从编号优先阶段重新计时。"""
+
+        self._visual_sequence_states.pop(str(batch_id), None)
 
     def process(
         self, metadata: CaptureMetadata, image_paths: Sequence[Path]
     ) -> InspectionResult:
         """逐帧检测后汇总目标，并基于首帧生成标注证据图。"""
 
+        sequence = self._visual_sequence_for(metadata)
+        phase = str(sequence["phase"])
+        allowed_types = (
+            {"station_marker"}
+            if phase == "station_number"
+            else {"digital_meter", "indicator_red", "indicator_green", "analog_meter"}
+        )
         frame_detections: list[list[Detection]] = []
         warnings: list[str] = []
         for frame_index, image_path in enumerate(image_paths):
-            detections = self.detector.detect(image_path, metadata, frame_index)
-            if self.meter_processor is not None:
+            detections = self.detector.detect(
+                image_path,
+                metadata,
+                frame_index,
+                allowed_types=allowed_types,
+            )
+            detections = [
+                item
+                for item in detections
+                if item.type in allowed_types or item.class_id in allowed_types
+            ]
+            if self.meter_processor is not None and phase == "facility":
                 warnings.extend(
                     self.meter_processor.enrich_frame(
                         detections,
@@ -73,10 +97,31 @@ class InspectionPipeline:
                 image_paths,
                 objects,
                 detector_configured=self.detector.configured,
+                enabled_module_ids=(
+                    {"station_number", "coal_rule", "cloth_rule"}
+                    if phase == "station_number"
+                    else {"indicator_lights", "analog_meter"}
+                ),
             )
             if self.module_registry is not None
             else {}
         )
+        sequence_result = dict(sequence)
+        station_result = modules.get("station_number")
+        if (
+            phase == "station_number"
+            and isinstance(station_result, dict)
+            and station_result.get("status") == "confirmed"
+            and station_result.get("number") == 1
+            and float(station_result.get("confidence") or 0.0)
+            >= self._station_one_confidence()
+        ):
+            state = self._visual_sequence_states[str(sequence["key"])]
+            state["phase"] = "facility"
+            state["switch_reason"] = "high_confidence_station_1"
+            sequence_result["next_phase"] = "facility"
+            sequence_result["switch_reason"] = "high_confidence_station_1"
+        modules["visual_sequence"] = sequence_result
         objects = merge_module_detections(objects, modules)
 
         annotated_relative: str | None = None
@@ -99,6 +144,48 @@ class InspectionPipeline:
             modules=modules,
             warnings=warnings,
             annotated_image=annotated_relative,
+        )
+
+    def _visual_sequence_for(self, metadata: CaptureMetadata) -> dict[str, Any]:
+        key = str(metadata.batch_id or f"live:{metadata.camera_id}")
+        captured_at = datetime.fromisoformat(
+            metadata.capture_time.replace("Z", "+00:00")
+        )
+        state = self._visual_sequence_states.get(key)
+        if state is None:
+            state = {
+                "phase": "station_number",
+                "started_at": captured_at,
+                "switch_reason": None,
+            }
+            self._visual_sequence_states[key] = state
+        elapsed = max(
+            0.0,
+            (captured_at - state["started_at"]).total_seconds(),
+        )
+        if (
+            state["phase"] == "station_number"
+            and elapsed >= self._station_timeout_seconds()
+        ):
+            state["phase"] = "facility"
+            state["switch_reason"] = "station_timeout_20s"
+        return {
+            "key": key,
+            "phase": state["phase"],
+            "elapsed_seconds": round(elapsed, 3),
+            "station_timeout_seconds": self._station_timeout_seconds(),
+            "station_one_confidence": self._station_one_confidence(),
+            "switch_reason": state.get("switch_reason"),
+        }
+
+    def _station_timeout_seconds(self) -> float:
+        return float(
+            getattr(self.module_registry, "station_timeout_seconds", 20.0)
+        )
+
+    def _station_one_confidence(self) -> float:
+        return float(
+            getattr(self.module_registry, "station_one_confidence", 0.46)
         )
 
     def _location_text(self, station_id: str) -> str:

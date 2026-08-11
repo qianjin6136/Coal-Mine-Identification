@@ -24,21 +24,34 @@ class FieldCvDetector:
         self.configured = True
 
     def detect(
-        self, image_path: Path, metadata: CaptureMetadata, frame_index: int
+        self,
+        image_path: Path,
+        metadata: CaptureMetadata,
+        frame_index: int,
+        *,
+        allowed_types: set[str] | None = None,
     ) -> list[Detection]:
         del metadata
         detections: list[Detection] = []
-        for item in detect_station_markers(image_path):
-            detections.append(self._to_detection(item, frame_index))
-        for item in detect_foreign_objects(image_path):
-            detections.append(self._to_detection(item, frame_index))
-        for item in detect_analog_meters(image_path):
-            detections.append(self._to_detection(item, frame_index))
-        indicators = detect_indicator_lights(image_path)
-        for color in ("red", "green"):
-            color_result = indicators.get(color) or {}
-            for item in color_result.get("detections") or []:
+        if allowed_types is None or "station_marker" in allowed_types:
+            for item in detect_station_markers(image_path):
                 detections.append(self._to_detection(item, frame_index))
+        if allowed_types is None or "foreign_object" in allowed_types:
+            for item in detect_foreign_objects(image_path):
+                detections.append(self._to_detection(item, frame_index))
+        if allowed_types is None or "analog_meter" in allowed_types:
+            for item in detect_analog_meters(image_path):
+                detections.append(self._to_detection(item, frame_index))
+        if allowed_types is None or {
+            "indicator_red", "indicator_green"
+        } & allowed_types:
+            indicators = detect_indicator_lights(image_path)
+            for color in ("red", "green"):
+                if allowed_types is not None and f"indicator_{color}" not in allowed_types:
+                    continue
+                color_result = indicators.get(color) or {}
+                for item in color_result.get("detections") or []:
+                    detections.append(self._to_detection(item, frame_index))
         # digital_meter boxes are handled by DigitalMeterModule full-frame OCR.
         return [
             item

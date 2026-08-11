@@ -23,6 +23,9 @@ _ALLOWED_IMAGE_SIGNATURES = (
     b"BM",  # BMP 文件头
 )
 
+_TERMINAL_BATCH_STATUSES = {"completed", "completed_with_errors", "failed"}
+_ACTIVE_BATCH_STATUSES = {"queued", "running"}
+
 
 def portable_file_name(name: str) -> str:
     """以相同方式提取 Windows 或 POSIX 路径中的文件名。"""
@@ -194,6 +197,7 @@ class CaptureRepository:
                     h2s_value REAL,
                     h2s_unit TEXT,
                     h2s_status TEXT,
+                    gas_overall_status TEXT,
                     gas_error TEXT,
                     raw_row_json TEXT,
                     thermal_stored_path TEXT,
@@ -238,6 +242,7 @@ class CaptureRepository:
                 ("thermal_metadata_status", "TEXT"),
                 ("sample_type", "TEXT"),
                 ("visible_capture_id", "TEXT"),
+                ("gas_overall_status", "TEXT"),
             ):
                 self._ensure_column(
                     connection,
@@ -430,6 +435,19 @@ class CaptureRepository:
                 (capture_id,),
             ).fetchall()
             batch_ids = [str(row["batch_id"]) for row in batch_rows]
+            active = connection.execute(
+                """
+                SELECT o.batch_id FROM offline_batches o
+                JOIN batch_capture_items i ON i.batch_id = o.batch_id
+                WHERE i.capture_id = ? AND o.status IN ('queued', 'running')
+                LIMIT 1
+                """,
+                (capture_id,),
+            ).fetchone()
+            if active is not None:
+                raise BatchStateConflictError(
+                    f"offline batch is active: {active['batch_id']}"
+                )
             connection.execute(
                 """
                 UPDATE batch_capture_items
@@ -470,25 +488,128 @@ class CaptureRepository:
                 "DELETE FROM captures WHERE capture_id = ?", (capture_id,)
             )
 
+            deleted_batch_ids: list[str] = []
+            for batch_id in batch_ids:
+                row = connection.execute(
+                    "SELECT status FROM offline_batches WHERE batch_id = ?",
+                    (batch_id,),
+                ).fetchone()
+                if row is None or str(row["status"]) not in _TERMINAL_BATCH_STATUSES:
+                    continue
+                remaining = connection.execute(
+                    """
+                    SELECT COUNT(*) AS count
+                    FROM batch_capture_items i
+                    JOIN captures c ON c.capture_id = i.capture_id
+                    WHERE i.batch_id = ?
+                    """,
+                    (batch_id,),
+                ).fetchone()
+                if int(remaining["count"] or 0) == 0:
+                    connection.execute(
+                        "DELETE FROM offline_batches WHERE batch_id = ?", (batch_id,)
+                    )
+                    deleted_batch_ids.append(batch_id)
+
         cleanup_warnings: list[str] = []
         for root in (self.incoming_root, self.processed_root, self.evidence_root):
-            root_resolved = root.resolve()
-            target = (root / capture_id).resolve()
-            if target.parent != root_resolved:
-                cleanup_warnings.append(f"refused unsafe cleanup path: {target}")
-                continue
-            if not target.exists():
-                continue
-            try:
-                shutil.rmtree(target)
-            except OSError as exc:
-                cleanup_warnings.append(f"{target}: {exc}")
+            cleanup_warnings.extend(self._cleanup_owned_directory(root, capture_id))
+        for batch_id in deleted_batch_ids:
+            cleanup_warnings.extend(
+                self._cleanup_owned_directory(self.imported_batches_root, batch_id)
+            )
         return {
             "capture_id": capture_id,
             "deleted": True,
             "affected_batch_ids": batch_ids,
+            "deleted_batch_ids": deleted_batch_ids,
             "cleanup_warnings": cleanup_warnings,
         }
+
+    def delete_offline_batch(self, batch_id: str) -> dict[str, Any]:
+        """删除一个已登记批次及其内部抓拍、传感器和归档数据。"""
+
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT status FROM offline_batches WHERE batch_id = ?", (batch_id,)
+            ).fetchone()
+            if row is None:
+                raise CaptureNotFoundError(batch_id)
+            status = str(row["status"])
+            if status in _ACTIVE_BATCH_STATUSES:
+                raise BatchStateConflictError(
+                    f"offline batch cannot be deleted while {status}"
+                )
+            capture_rows = connection.execute(
+                """
+                SELECT DISTINCT capture_id FROM batch_capture_items
+                WHERE batch_id = ? AND capture_id IS NOT NULL
+                """,
+                (batch_id,),
+            ).fetchall()
+            capture_ids = [str(item["capture_id"]) for item in capture_rows]
+            deleted_capture_ids: list[str] = []
+            preserved_capture_ids: list[str] = []
+            for capture_id in capture_ids:
+                shared = connection.execute(
+                    """
+                    SELECT 1 FROM batch_capture_items
+                    WHERE capture_id = ? AND batch_id <> ? LIMIT 1
+                    """,
+                    (capture_id, batch_id),
+                ).fetchone()
+                if shared is not None:
+                    preserved_capture_ids.append(capture_id)
+                    continue
+                for table in ("corrections", "objects", "images"):
+                    connection.execute(
+                        f"DELETE FROM {table} WHERE capture_id = ?", (capture_id,)
+                    )
+                connection.execute(
+                    "DELETE FROM captures WHERE capture_id = ?", (capture_id,)
+                )
+                deleted_capture_ids.append(capture_id)
+            # batch_capture_items 与 sensor_samples 由外键级联删除。
+            connection.execute(
+                "DELETE FROM offline_batches WHERE batch_id = ?", (batch_id,)
+            )
+
+        cleanup_warnings: list[str] = []
+        for capture_id in deleted_capture_ids:
+            for root in (self.incoming_root, self.processed_root, self.evidence_root):
+                cleanup_warnings.extend(
+                    self._cleanup_owned_directory(root, capture_id)
+                )
+        cleanup_warnings.extend(
+            self._cleanup_owned_directory(self.imported_batches_root, batch_id)
+        )
+        return {
+            "batch_id": batch_id,
+            "deleted": True,
+            "deleted_capture_ids": deleted_capture_ids,
+            "preserved_shared_capture_ids": preserved_capture_ids,
+            "source_deleted": False,
+            "cleanup_warnings": cleanup_warnings,
+        }
+
+    @staticmethod
+    def _cleanup_owned_directory(root: Path, child_name: str) -> list[str]:
+        """仅删除受控根目录的直接子目录，拒绝任何路径逃逸。"""
+
+        root_resolved = root.resolve()
+        target = (root / child_name).resolve()
+        if target.parent != root_resolved:
+            return [f"refused unsafe cleanup path: {target}"]
+        if not target.exists():
+            return []
+        try:
+            if target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink()
+        except OSError as exc:
+            return [f"{target}: {exc}"]
+        return []
 
     def save_result(
         self,
@@ -1203,7 +1324,7 @@ class CaptureRepository:
             "o2_value", "o2_unit", "o2_status",
             "co_value", "co_unit", "co_status",
             "h2s_value", "h2s_unit", "h2s_status",
-            "gas_error", "raw_row_json", "thermal_stored_path",
+            "gas_overall_status", "gas_error", "raw_row_json", "thermal_stored_path",
             "thermal_sha256", "thermal_minimum_c", "thermal_maximum_c",
             "thermal_average_c", "thermal_metadata_status",
             "visible_capture_id", "warning",

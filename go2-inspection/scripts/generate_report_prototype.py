@@ -17,7 +17,7 @@ def main() -> None:
     destination = PROJECT_ROOT / "docs" / "GO2智能巡检报告_雏形.docx"
     validation = PROJECT_ROOT / "runtime_data" / "validation" / "three_modules"
     evidence = {
-        "thermal": None,
+        "thermal": str(validation / "belt_number.jpg"),
         "cloth": str(validation / "belt_number.jpg"),
         "substation": str(validation / "substation.jpg"),
         "pump_room": str(validation / "pump_room.jpg"),

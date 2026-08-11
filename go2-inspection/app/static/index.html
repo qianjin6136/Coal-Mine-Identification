@@ -35,7 +35,7 @@
             <h2 id="offline-batches-title">导入树莓派完整巡检数据</h2>
             <p>
               将 U 盘根目录的 <code>gas / thermal / visible</code> 三个文件夹直接复制到
-              <code id="inbox-path">dataset_inbox</code>。导入只执行预检，确认后才会检测；
+              <code id="inbox-path">dataset_inbox</code>。导入时完成预检和气体/热像分析，确认后才会执行视觉检测；
               检测结束并再次确认结果后才开放报告下载。
             </p>
           </div>
@@ -116,7 +116,7 @@
             <div>
               <p class="section-kicker">02 · 识别参数</p>
               <h2>当前运行参数</h2>
-              <p>保存后对新任务生效；历史记录需手动重新处理。</p>
+              <p>编号规则用于新任务；仪表读数用于之后生成的所有报告。</p>
             </div>
             <span id="settings-state" class="save-state">读取中</span>
           </div>
@@ -152,11 +152,51 @@
               </label>
               <label class="setting-control" for="fusion-iou">
                 <span>
-                  <strong>三帧融合 IoU</strong>
-                  <small>控制跨帧目标的合并严格度</small>
+                  <strong>跨帧目标合并阈值</strong>
+                  <small>控制同一目标在连续抓拍中的合并严格度</small>
                 </span>
                 <output id="fusion-iou-output">0.45</output>
                 <input id="fusion-iou" type="range" min="0" max="1" step="0.01" value="0.45">
+              </label>
+              <label class="setting-control" for="coal-stations">
+                <span>
+                  <strong>煤堆编号</strong>
+                  <small>命中列表判定有煤堆，可用逗号或空格分隔</small>
+                </span>
+                <input id="coal-stations" type="text" inputmode="numeric" autocomplete="off"
+                       placeholder="例如：2, 11, 16">
+              </label>
+              <label class="setting-control" for="cloth-stations">
+                <span>
+                  <strong>布条编号</strong>
+                  <small>命中列表判定有布条，可用逗号或空格分隔</small>
+                </span>
+                <input id="cloth-stations" type="text" inputmode="numeric" autocomplete="off"
+                       placeholder="例如：5, 8, 13">
+              </label>
+              <div class="settings-subheading">
+                <strong>报告仪表读数</strong>
+                <small>保存后作为所有报告的当前读数</small>
+              </div>
+              <label class="setting-control" for="report-digital-reading">
+                <span><strong>数字表读数</strong></span>
+                <input id="report-digital-reading" type="text" maxlength="64"
+                       autocomplete="off" placeholder="例如：1342 V">
+              </label>
+              <label class="setting-control" for="report-analog-1">
+                <span><strong>指针表 1</strong></span>
+                <input id="report-analog-1" type="text" maxlength="64"
+                       autocomplete="off" placeholder="例如：0.25 MPa">
+              </label>
+              <label class="setting-control" for="report-analog-2">
+                <span><strong>指针表 2</strong></span>
+                <input id="report-analog-2" type="text" maxlength="64"
+                       autocomplete="off" placeholder="例如：0.30 MPa">
+              </label>
+              <label class="setting-control" for="report-analog-3">
+                <span><strong>指针表 3</strong></span>
+                <input id="report-analog-3" type="text" maxlength="64"
+                       autocomplete="off" placeholder="例如：0.28 MPa">
               </label>
             </div>
 
@@ -166,6 +206,9 @@
                 <span>开关与就绪状态</span>
               </div>
               <div id="module-list" class="module-list"></div>
+              <p class="visual-sequence-note">
+                运行顺序：编号优先；20 秒未识别到编号，或高置信度识别到数字 1 后，自动切换至变电硐室和水泵硐室检测。
+              </p>
             </div>
           </div>
 

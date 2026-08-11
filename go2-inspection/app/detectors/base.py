@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, Set
 
 from ..domain import CaptureMetadata, Detection
 
@@ -15,6 +15,11 @@ class DetectionBackend(Protocol):
     configured: bool
 
     def detect(
-        self, image_path: Path, metadata: CaptureMetadata, frame_index: int
+        self,
+        image_path: Path,
+        metadata: CaptureMetadata,
+        frame_index: int,
+        *,
+        allowed_types: Set[str] | None = None,
     ) -> list[Detection]:
         """返回单张图片中的全部检测目标。"""
