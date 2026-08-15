@@ -53,7 +53,7 @@ def gpu_inference_status(weights: Path | None) -> dict[str, Any]:
         reason = f"模型权重文件不存在：{weights_path}"
     elif not ultralytics_installed:
         reason_code = "ultralytics_not_installed"
-        reason = "未安装 Ultralytics，请安装 requirements.txt"
+        reason = "未安装 Ultralytics，请运行 scripts/install.py 统一 GPU 安装器"
     elif not torch_installed:
         reason_code = "torch_not_installed"
         reason = "未安装 PyTorch CUDA 运行环境"

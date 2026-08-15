@@ -15,20 +15,17 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 project_root="$(cd -- "${script_dir}/.." && pwd -P)"
 python_prefix="${project_root}/.python/cpython-${python_version}"
 venv_root="${project_root}/.venv"
-profile="runtime"
 install_system_deps=true
 force_source_build=false
 recreate_venv=false
+install_dev=false
 
 usage() {
     cat <<'EOF'
 Usage: bash scripts/install_ubuntu.sh [options]
 
 Options:
-  --profile runtime  Install API and meter runtime dependencies (default).
-  --profile full     Also install Ultralytics/YOLO dependencies.
-  --profile gpu-4060 Install Ultralytics with PyTorch CUDA 12.6 for RTX 4060.
-  --profile dev      Install runtime and test dependencies.
+  --dev              Also install development/test dependencies and run tests.
   --skip-system-deps Do not run apt-get; required packages must already exist.
   --build-python     Build the project-local CPython 3.12.13 even if python3.12 exists.
   --recreate-venv    Back up the existing .venv and create a clean Linux environment.
@@ -45,13 +42,9 @@ EOF
 
 while (($# > 0)); do
     case "$1" in
-        --profile)
-            if (($# < 2)); then
-                echo "--profile requires runtime, full, gpu-4060, or dev" >&2
-                exit 2
-            fi
-            profile="$2"
-            shift 2
+        --dev)
+            install_dev=true
+            shift
             ;;
         --skip-system-deps)
             install_system_deps=false
@@ -76,17 +69,6 @@ while (($# > 0)); do
             ;;
     esac
 done
-
-case "${profile}" in
-    runtime) requirements_file="${project_root}/requirements-runtime.txt" ;;
-    full) requirements_file="${project_root}/requirements.txt" ;;
-    gpu-4060) requirements_file="${project_root}/requirements-gpu-ubuntu4060.txt" ;;
-    dev) requirements_file="${project_root}/requirements-dev.txt" ;;
-    *)
-        echo "Unsupported profile: ${profile}; use runtime, full, gpu-4060, or dev" >&2
-        exit 2
-        ;;
-esac
 
 if ((EUID == 0)); then
     echo "请使用普通登录用户运行安装脚本，不要在命令前加 sudo。" >&2
@@ -113,6 +95,17 @@ case "${VERSION_ID:-}" in
         ;;
 esac
 
+if [[ "$(uname -m)" != "x86_64" ]]; then
+    echo "GPU 上位机要求 x86_64 Ubuntu，当前架构：$(uname -m)。" >&2
+    exit 1
+fi
+if ! command -v nvidia-smi >/dev/null 2>&1; then
+    echo "未找到 nvidia-smi。请先安装 NVIDIA GPU 驱动并重启；本项目不提供 CPU 环境。" >&2
+    exit 1
+fi
+echo "NVIDIA GPU 预检："
+nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv,noheader,nounits
+
 write_probe="${project_root}/.go2-install-write-test.$$"
 if ! (umask 077 && : >"${write_probe}") 2>/dev/null; then
     echo "当前用户 $(id -un) 无法写入项目目录：${project_root}" >&2
@@ -128,19 +121,6 @@ for managed_path in "${project_root}/.python" "${venv_root}" "${project_root}/ru
         exit 1
     fi
 done
-
-if [[ "${profile}" == "gpu-4060" ]]; then
-    if [[ "$(uname -m)" != "x86_64" ]]; then
-        echo "gpu-4060 配置要求 x86_64 Ubuntu，当前架构：$(uname -m)。" >&2
-        exit 1
-    fi
-    if ! command -v nvidia-smi >/dev/null 2>&1; then
-        echo "未找到 nvidia-smi。请先安装 NVIDIA 驱动并重启，再安装 GPU 依赖。" >&2
-        exit 1
-    fi
-    echo "NVIDIA 驱动预检："
-    nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
-fi
 
 run_as_root() {
     if ((EUID == 0)); then
@@ -291,13 +271,13 @@ PY
 }
 
 if [[ "${install_system_deps}" == true ]]; then
-    echo "[1/5] 准备 Ubuntu 系统依赖"
+    echo "[1/3] 准备 Ubuntu 系统依赖"
     install_system_dependencies
 else
-    echo "[1/5] 已按参数跳过 Ubuntu 系统依赖"
+    echo "[1/3] 已按参数跳过 Ubuntu 系统依赖"
 fi
 
-echo "[2/5] 选择 Python 3.12 解释器"
+echo "[2/3] 选择 Python 3.12 解释器"
 python_exe=""
 if [[ "${force_source_build}" == false ]] && command -v python3.12 >/dev/null 2>&1; then
     candidate="$(command -v python3.12)"
@@ -323,89 +303,23 @@ if ! is_compatible_python "${python_exe}"; then
 fi
 echo "使用：${python_exe}（$("${python_exe}" --version 2>&1)）"
 
-if [[ "${recreate_venv}" == true && ( -e "${venv_root}" || -L "${venv_root}" ) ]]; then
-    venv_backup="${venv_root}.backup.$(date +%Y%m%d-%H%M%S)"
-    if [[ -e "${venv_backup}" || -L "${venv_backup}" ]]; then
-        venv_backup="${venv_backup}.$$"
-    fi
-    echo "备份现有虚拟环境：${venv_backup}"
-    mv -- "${venv_root}" "${venv_backup}"
-fi
-
-if [[ -d "${venv_root}" && ! -x "${venv_root}/bin/python" ]]; then
-    echo "Existing ${venv_root} is not a Linux virtual environment." >&2
-    echo "请重新执行并添加 --recreate-venv；旧目录会保留为带时间戳的备份。" >&2
-    exit 1
-fi
-if [[ ( -e "${venv_root}" || -L "${venv_root}" ) && ! -d "${venv_root}" ]]; then
-    echo "${venv_root} 存在，但它不是目录。请移走该文件后重试。" >&2
-    exit 1
-fi
-
-echo "[3/5] 创建或复用项目虚拟环境"
-if [[ ! -x "${venv_root}/bin/python" ]]; then
-    "${python_exe}" -m venv "${venv_root}"
-fi
-
-venv_python="${venv_root}/bin/python"
-if ! is_compatible_python "${venv_python}"; then
-    echo "Existing virtual environment does not use Python 3.12: ${venv_root}" >&2
-    report_python_problem "${venv_python}"
-    echo "请重新执行并添加 --recreate-venv。" >&2
-    exit 1
-fi
-
-echo "[4/5] 安装 ${profile} Python 依赖"
-pip_index_url="${GO2_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
-pip_trusted_host="$(
-    "${venv_python}" - <<'PY' "${pip_index_url}"
-from urllib.parse import urlparse
-import sys
-print(urlparse(sys.argv[1]).hostname or "")
-PY
-)"
-pip_args=(--upgrade pip setuptools wheel -i "${pip_index_url}")
-req_args=(--requirement "${requirements_file}" -i "${pip_index_url}")
-if [[ -n "${pip_trusted_host}" ]]; then
-    pip_args+=(--trusted-host "${pip_trusted_host}")
-    req_args+=(--trusted-host "${pip_trusted_host}")
-fi
-echo "使用 PyPI 索引：${pip_index_url}"
-"${venv_python}" -m pip install "${pip_args[@]}"
-"${venv_python}" -m pip install "${req_args[@]}"
-
-echo "[5/5] 验证应用导入与运行环境"
+echo "[3/3] 自动选择并安装 NVIDIA GPU Python 环境"
 cd -- "${project_root}"
-"${venv_python}" -m compileall -q app scripts
-"${venv_python}" -c \
-    'import cv2, docx, fastapi, numpy, PIL, uvicorn; from app.api import app; assert app.title'
-
-if [[ "${profile}" == "gpu-4060" ]]; then
-    if ! command -v nvidia-smi >/dev/null 2>&1; then
-        echo "nvidia-smi was not found. Install a compatible NVIDIA driver first." >&2
-        exit 1
-    fi
-    nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
-    "${venv_python}" -c \
-        'import torch, ultralytics
-if not torch.cuda.is_available():
-    raise SystemExit("PyTorch CUDA is unavailable; check the NVIDIA driver and virtual environment")
-name = torch.cuda.get_device_name(0)
-if "RTX 4060" not in name:
-    raise SystemExit(f"Expected an RTX 4060 GPU, detected: {name}")
-print(f"GPU ready: {name}; torch={torch.__version__}; CUDA={torch.version.cuda}")'
+export GO2_PIP_INDEX_URL="${GO2_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
+installer_args=()
+if [[ "${recreate_venv}" == true ]]; then
+    installer_args+=(--recreate-venv)
 fi
-
-if [[ "${profile}" == "dev" ]]; then
-    "${venv_python}" -m unittest discover -s tests -v
+if [[ "${install_dev}" == true ]]; then
+    installer_args+=(--dev)
 fi
+"${python_exe}" "${project_root}/scripts/install.py" "${installer_args[@]}"
 
 cat <<EOF
 
-Installation completed.
+Ubuntu 系统依赖与 GPU Python 环境安装完成。
 Ubuntu: ${VERSION_ID}
-Python: $("${venv_python}" --version)
-Profile: ${profile}
-Start:   bash scripts/start_server.sh
-Health:  http://127.0.0.1:8000/health
+Python: ${python_exe}
+Start:  bash scripts/start_server.sh
+Health: http://127.0.0.1:8000/health
 EOF

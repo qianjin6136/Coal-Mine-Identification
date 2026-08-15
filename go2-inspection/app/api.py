@@ -15,7 +15,9 @@ try:
     from fastapi.staticfiles import StaticFiles
 except ImportError as exc:  # pragma: no cover - 仅在尚未安装依赖时触发
     raise RuntimeError(
-        "FastAPI dependencies are missing. Run: pip install -r requirements.txt"
+        "FastAPI dependencies are missing. Run the GPU installer: "
+        "py -3.12 scripts/install.py (Windows) or "
+        "bash scripts/install_ubuntu.sh (Ubuntu)."
     ) from exc
 
 from .domain import CaptureMetadata

@@ -2,8 +2,8 @@
 
 ## 1. 兼容范围
 
-正式上位机目标为 Ubuntu 22.04、CPython 3.12 和 RTX 4060；Ubuntu 20.04 仅保留
-现有部署的兼容安装能力：
+正式上位机目标为 Ubuntu 22.04、CPython 3.12 和受支持的 NVIDIA CUDA GPU；
+Ubuntu 20.04 仅保留现有部署的兼容安装能力：
 
 | 系统 | Python | 安装方式 |
 | --- | --- | --- |
@@ -58,53 +58,46 @@ bash scripts/install_ubuntu.sh --help
 
 ## 3. 一键安装
 
-仅运行 API、编号牌和数字表模块时，安装精简运行环境：
+安装完整 NVIDIA GPU 环境：
 
 ```bash
-bash scripts/install_ubuntu.sh --profile runtime
-```
-
-RTX 4060 正式上位机安装完整 GPU 环境：
-
-```bash
-bash scripts/install_ubuntu.sh --profile gpu-4060
+bash scripts/install_ubuntu.sh
 ```
 
 安装脚本将执行：
 
 1. 确认系统是 Ubuntu 20.04、22.04 或 24.04，并检查项目目录写权限；
-2. 在 GPU 配置下先检查 x86_64、`nvidia-smi` 和驱动；
+2. 检查 x86_64、`nvidia-smi`、GPU 0、驱动和计算能力；
 3. Ubuntu 24.04 从官方仓库安装并使用 Python 3.12；
 4. Ubuntu 20.04/22.04 优先复用已有的完整 `python3.12`，否则下载经过 SHA-256
    校验的 CPython 3.12.13 官方源码，编译到项目 `.python/` 目录；
-5. 创建 `.venv` 并安装项目依赖；
-6. 对 `app/` 和 `scripts/` 执行字节码编译检查；
-7. 导入 OpenCV、python-docx、FastAPI、NumPy、Pillow、Uvicorn 并创建应用实例做冒烟检查；
-8. `gpu-4060` 配置额外验证 `nvidia-smi`、Ultralytics、PyTorch CUDA 和显卡名称。
+5. 由统一安装器创建 `.venv`，按驱动和计算能力选择 cu118、cu126 或 cu130；
+6. 先安装对应 PyTorch CUDA wheel，再安装完整项目依赖；
+7. 验证 OpenCV、Ultralytics、FastAPI 等依赖及一次真实 GPU 张量运算。
 
 安装系统包需要 `root` 或 `sudo`。已经提前装好系统依赖时可跳过 `apt-get`：
 
 ```bash
-bash scripts/install_ubuntu.sh --profile runtime --skip-system-deps
+bash scripts/install_ubuntu.sh --skip-system-deps
 ```
 
 即使系统已有 Python 3.12，也可以强制构建项目专用的 3.12.13：
 
 ```bash
-bash scripts/install_ubuntu.sh --profile runtime --build-python
+bash scripts/install_ubuntu.sh --build-python
 ```
 
 已有 `.venv` 如果来自 Windows 或不是 Python 3.12，脚本会停止并提示处理，不会自动
 删除或覆盖环境。使用下面的参数可以把它移动到 `.venv.backup.时间戳` 后安全重建：
 
 ```bash
-bash scripts/install_ubuntu.sh --profile runtime --recreate-venv
+bash scripts/install_ubuntu.sh --recreate-venv
 ```
 
 源码编译默认最多使用 4 个并行任务，内存较小时可主动降低：
 
 ```bash
-GO2_BUILD_JOBS=2 bash scripts/install_ubuntu.sh --profile runtime
+GO2_BUILD_JOBS=2 bash scripts/install_ubuntu.sh
 ```
 
 网络环境无法访问 Python 官方下载地址时，可指定同一文件的可信镜像；脚本仍使用
@@ -112,27 +105,25 @@ GO2_BUILD_JOBS=2 bash scripts/install_ubuntu.sh --profile runtime
 
 ```bash
 GO2_PYTHON_SOURCE_URL="https://可信镜像/Python-3.12.13.tar.xz" \
-  bash scripts/install_ubuntu.sh --profile runtime
+  bash scripts/install_ubuntu.sh
 ```
 
-## 4. 依赖配置
+## 4. GPU 自动选档
 
-四种安装配置如下：
+安装器不再接收 `runtime/full/gpu-4060` 等环境配置，也不按商品型号选择文件：
 
-| 配置 | 命令 | 用途 |
-| --- | --- | --- |
-| `runtime` | `bash scripts/install_ubuntu.sh --profile runtime` | API、存储、编号牌、数字表 |
-| `full` | `bash scripts/install_ubuntu.sh --profile full` | 增加 Ultralytics/YOLO |
-| `gpu-4060` | `bash scripts/install_ubuntu.sh --profile gpu-4060` | RTX 4060、Ultralytics、PyTorch 2.12.1 CUDA 12.6，并执行 GPU 验收 |
-| `dev` | `bash scripts/install_ubuntu.sh --profile dev` | 增加测试依赖并自动运行单元测试 |
+| 条件 | 自动安装 |
+| --- | --- |
+| 兼容旧驱动 | PyTorch 2.7.1 / CUDA 11.8 |
+| CUDA 12 驱动 | PyTorch 2.12.1 / CUDA 12.6 |
+| 驱动 580+ 且计算能力不低于 7.5 | PyTorch 2.12.1 / CUDA 13.0 |
+| 新驱动但计算能力低于 7.5 | CUDA 12.6 |
 
-默认配置中的检测器是 `noop`，所以正常运行服务不需要 PyTorch 或 NVIDIA GPU。
-RTX 4060 使用项目的 `requirements-gpu-ubuntu4060.txt`，不要复用 Windows GPU
-依赖。版本依据为 [PyTorch 官方 CUDA 12.6 安装矩阵](https://pytorch.org/get-started/previous-versions/)；
-Ubuntu 22.04 的驱动和 CUDA 平台支持见
-[NVIDIA CUDA Linux 安装指南](https://docs.nvidia.com/cuda/cuda-installation-guide-linux/index.html)。
-安装前先保证 `nvidia-smi` 可以正常显示设备，再把 `configs/app.json` 中的检测器改为
-`ultralytics`。
+Blackwell 等新架构驱动不足、驱动低于最低要求、没有 NVIDIA GPU 或 `nvidia-smi`
+不可用时会立即失败，不会安装 CPU wheel。版本依据为
+[PyTorch 官方安装矩阵](https://pytorch.org/get-started/previous-versions/)和
+[NVIDIA CUDA 兼容规则](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html)。
+安装开发测试附加依赖并自动运行测试使用 `bash scripts/install_ubuntu.sh --dev`。
 
 ## 5. 编译和测试
 
@@ -149,7 +140,6 @@ python --version
 
 ```bash
 python -m compileall -q app scripts
-python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
 
@@ -168,11 +158,8 @@ python -m pip wheel --no-deps --wheel-dir /tmp/go2-wheel .
 bash scripts/start_server.sh
 ```
 
-脚本按以下顺序寻找解释器：
-
-1. 项目 `.venv/bin/python`；
-2. 项目本地 `.python/cpython-3.12.13/bin/python3.12`；
-3. 系统 `python3.12`。
+启动脚本只使用项目 `.venv/bin/python`，并先调用统一安装器的只读验证模式；缺少
+环境或 GPU 验证失败时会提示重新安装，不会使用系统 Python 或 CPU 环境启动。
 
 发现的解释器不是 Python 3.12 时，脚本会拒绝启动。默认监听
 `0.0.0.0:8000`，可通过环境变量修改：
@@ -253,20 +240,19 @@ sudo ufw allow from 192.168.1.0/24 to any port 8000 proto tcp
 
 ### 先确认失败发生在哪一步
 
-新安装脚本会打印 `[1/5]` 至 `[5/5]`，并在失败时显示脚本行号和失败命令。建议保留
+新安装脚本会打印 `[1/3]` 至 `[3/3]`，并在失败时显示脚本行号和失败命令。建议保留
 完整日志：
 
 ```bash
 cd /opt/coal-mine-identification/go2-inspection
 mkdir -p runtime_data/logs
 set -o pipefail
-bash scripts/install_ubuntu.sh --profile runtime 2>&1 \
-  | tee runtime_data/logs/install-runtime.log
+bash scripts/install_ubuntu.sh 2>&1 \
+  | tee runtime_data/logs/install-gpu.log
 ```
 
-先用 `runtime` 配置确认 Python 和基础依赖，再执行
-`bash scripts/install_ubuntu.sh --profile gpu-4060`，可以把 Python 问题和 CUDA/模型
-依赖问题分开。
+脚本会先输出 `nvidia-smi` 预检结果，再准备 Python 并调用统一 GPU 安装器；根据最后
+一条失败命令区分系统包、Python、PyTorch 下载或 GPU 验证问题。
 
 ### Ubuntu 24.04 被提示“不支持”
 
@@ -319,7 +305,7 @@ df -h /tmp .
 ```bash
 mkdir -p "$PWD/runtime_data/tmp"
 TMPDIR="$PWD/runtime_data/tmp" GO2_BUILD_JOBS=2 \
-  bash scripts/install_ubuntu.sh --profile runtime
+  bash scripts/install_ubuntu.sh
 ```
 
 ### 提示 `.venv` 不是 Linux 环境或不是 Python 3.12
@@ -327,7 +313,7 @@ TMPDIR="$PWD/runtime_data/tmp" GO2_BUILD_JOBS=2 \
 不要复用 Windows 的 `.venv`。执行：
 
 ```bash
-bash scripts/install_ubuntu.sh --profile runtime --recreate-venv
+bash scripts/install_ubuntu.sh --recreate-venv
 ```
 
 旧目录会改名保留；确认新环境正常后再由操作人员决定是否清理备份。
