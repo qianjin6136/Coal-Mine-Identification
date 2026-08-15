@@ -70,3 +70,5 @@ transfer-config.json
 
 # Local sample dumps at repo root
 /sample/
+/data/
+/data111/

@@ -1,8 +1,0 @@
-{
-  "host": "raspberrypi.local",
-  "user": "pi",
-  "port": 22,
-  "remote_path": "~/sensor-reader",
-  "include_tests": false,
-  "connect_timeout": 10
-}

@@ -36,3 +36,4 @@ __pycache__/
 *.jpg
 *.jpeg
 !/tests/
+/tests/

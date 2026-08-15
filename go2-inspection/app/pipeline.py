@@ -168,7 +168,7 @@ class InspectionPipeline:
             and elapsed >= self._station_timeout_seconds()
         ):
             state["phase"] = "facility"
-            state["switch_reason"] = "station_timeout_20s"
+            state["switch_reason"] = "station_timeout_60s"
         return {
             "key": key,
             "phase": state["phase"],
@@ -180,7 +180,7 @@ class InspectionPipeline:
 
     def _station_timeout_seconds(self) -> float:
         return float(
-            getattr(self.module_registry, "station_timeout_seconds", 20.0)
+            getattr(self.module_registry, "station_timeout_seconds", 60.0)
         )
 
     def _station_one_confidence(self) -> float:
