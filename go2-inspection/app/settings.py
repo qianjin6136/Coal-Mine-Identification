@@ -25,6 +25,8 @@ class Settings:
     classes_path: Path
     stations_path: Path
     modules_path: Path
+    report_team_name: str
+    report_track_name: str
     max_image_bytes: int = 20 * 1024 * 1024
 
     @classmethod
@@ -60,6 +62,9 @@ class Settings:
         classes_path = resolve(data.get("classes_path", "configs/classes.json"))
         stations_path = resolve(data.get("stations_path", "configs/stations.json"))
         modules_path = resolve(data.get("modules_path", "configs/modules.json"))
+        report = data.get("report", {})
+        if not isinstance(report, dict):
+            raise ConfigurationError("report settings must be an object")
         if None in (
             storage_root,
             dataset_inbox_path,
@@ -89,6 +94,10 @@ class Settings:
             classes_path=classes_path,
             stations_path=stations_path,
             modules_path=modules_path,
+            report_team_name=str(report.get("team_name") or "").strip(),
+            report_track_name=str(
+                report.get("track_name") or "巡检类——运输巷道、硐室设备智能巡检赛（I1）"
+            ).strip(),
             max_image_bytes=int(data.get("max_image_bytes", 20 * 1024 * 1024)),
         )
 

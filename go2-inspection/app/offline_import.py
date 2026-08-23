@@ -29,24 +29,19 @@ if TYPE_CHECKING:
 
 _BATCH_ID_RE = re.compile(r"^direct-[0-9a-f]{16}$")
 _INPUT_DIRECTORIES = ("gas", "thermal", "visible")
-_VISIBLE_MANIFEST_SUFFIXES = {".jpg", ".jpeg", ".png"}
+_VISIBLE_MANIFEST_SUFFIXES = {".jpg"}
 _THERMAL_NAME_RE = re.compile(
-    r"^thermal_(?P<date>\d{8})_(?P<time>\d{6})"
-    r"(?:_(?P<microsecond>\d{6}))?_(?P<sample>\d{6})\.png$",
+    r"^thermal_(?P<date>\d{8})_(?P<time>\d{6})_"
+    r"(?P<microsecond>\d{6})_(?P<sample>\d{6})\.png$",
     re.IGNORECASE,
 )
 _FLAT_VISIBLE_NAME_RE = re.compile(
-    r"^color_(?P<date>\d{8})_(?P<time>\d{6})_(?P<microsecond>\d{6})\.(?:jpg|jpeg)$",
+    r"^color_(?P<date>\d{8})_(?P<time>\d{6})_(?P<microsecond>\d{6})\.jpg$",
     re.IGNORECASE,
 )
 _CHINA_TIMEZONE = timezone(timedelta(hours=8))
 _FLAT_CAMERA_ID = "raspberry_pi_usb"
 _GAS_CHANNELS = ("ch4", "o2", "co", "h2s")
-_GAS_FIELDS = ["timestamp", "sample_id"] + [
-    f"{channel}_{suffix}"
-    for channel in _GAS_CHANNELS
-    for suffix in ("value", "unit", "status")
-] + ["error"]
 _CHINESE_GAS_FIELDS = [
     "时间",
     "编号",
@@ -318,6 +313,7 @@ class OfflineBatchManager:
             raise ValidationError(
                 f"offline batch is missing required directories: {', '.join(missing)}"
             )
+        self._validate_current_input_contract(source)
         visible_root = source / "visible"
         visible_items = self._visible_items(visible_root)
         if not visible_items:
@@ -338,17 +334,7 @@ class OfflineBatchManager:
                 error = str(exc)
                 if "escapes" in error or "relative" in error:
                     fatal_errors.append(f"{relative_path}: {error}")
-                if visible_item.is_dir():
-                    try:
-                        raw = json.loads(
-                            (visible_item / "metadata.json").read_text(encoding="utf-8")
-                        )
-                        value = raw.get("capture_id") if isinstance(raw, Mapping) else None
-                        capture_id = str(value).strip() or None
-                    except Exception:
-                        capture_id = None
-                else:
-                    capture_id = visible_item.stem
+                capture_id = visible_item.stem
             if capture_id:
                 previous = capture_paths.get(capture_id)
                 if previous is not None:
@@ -375,6 +361,52 @@ class OfflineBatchManager:
             "diagnostics": diagnostics,
         }
 
+    def _validate_current_input_contract(self, source: Path) -> None:
+        """在入库前拒绝任何旧命名、旧 CSV 或缺少热像统计的数据。"""
+
+        invalid_visible = [
+            path.relative_to(source).as_posix()
+            for path in (source / "visible").rglob("*")
+            if path.is_file()
+            and not self._has_hidden_part(path.relative_to(source / "visible"))
+            and _FLAT_VISIBLE_NAME_RE.fullmatch(path.name) is None
+        ]
+        if invalid_visible:
+            raise ValidationError(
+                "unsupported visible input; expected color_YYYYMMDD_HHMMSS_ffffff.jpg: "
+                + ", ".join(invalid_visible[:5])
+            )
+        for path in sorted((source / "thermal").rglob("*")):
+            if not path.is_file() or self._has_hidden_part(
+                path.relative_to(source / "thermal")
+            ):
+                continue
+            if path.suffix.lower() != ".png" or _THERMAL_NAME_RE.fullmatch(path.name) is None:
+                raise ValidationError(
+                    "unsupported thermal input; expected a full microsecond filename: "
+                    + path.relative_to(source).as_posix()
+                )
+            try:
+                with Image.open(path) as image:
+                    if not image.info.get(THERMAL_STATS_METADATA_KEY):
+                        raise ValidationError(
+                            "thermal PNG is missing thermal_stats_v1: "
+                            + path.relative_to(source).as_posix()
+                        )
+            except OSError as exc:
+                raise ValidationError(f"invalid thermal PNG: {path.name}") from exc
+        for path in sorted((source / "gas").rglob("*.csv")):
+            try:
+                with path.open("r", encoding="utf-8-sig", newline="") as stream:
+                    header = next(csv.reader(stream), [])
+            except OSError as exc:
+                raise ValidationError(f"cannot read gas CSV: {path.name}") from exc
+            if header != _CHINESE_GAS_FIELDS:
+                raise ValidationError(
+                    "gas CSV must use the current Chinese seven-column schema: "
+                    + path.relative_to(source).as_posix()
+                )
+
     def _load_package(self, source: Path, relative_path: str) -> PackageData:
         normalized = str(relative_path).replace("\\", "/")
         if normalized.startswith("/") or ":" in normalized.split("/", 1)[0]:
@@ -386,26 +418,9 @@ class OfflineBatchManager:
             (source / "visible").resolve(),
             "capture path escapes visible directory",
         )
-        if package_root.is_file():
-            return self._load_flat_visible(source, relative_path, package_root)
-        metadata_path = package_root / "metadata.json"
-        if not metadata_path.is_file():
-            raise ValidationError("metadata.json is missing")
-        metadata = CaptureMetadata.from_json(metadata_path.read_bytes())
-        if len(metadata.image_names) != 3:
-            raise ValidationError("offline visible package must declare exactly 3 images")
-        image_paths: list[Path] = []
-        for name in metadata.image_names:
-            portable = str(name).replace("\\", "/")
-            if portable.startswith("/") or ":" in portable.split("/", 1)[0]:
-                raise ValidationError(f"image path must be relative: {name}")
-            path = (package_root / portable).resolve()
-            self._assert_within(path, package_root, f"image path escapes package: {name}")
-            if not path.is_file():
-                raise ValidationError(f"queued image not found: {name}")
-            validate_image_bytes(path.read_bytes(), self.inspection_service.max_image_bytes)
-            image_paths.append(path)
-        return PackageData(relative_path, metadata, tuple(image_paths))
+        if not package_root.is_file():
+            raise ValidationError("visible input must be a current color_*.jpg file")
+        return self._load_flat_visible(source, relative_path, package_root)
 
     def _load_flat_visible(
         self, source: Path, relative_path: str, image_path: Path
@@ -504,7 +519,7 @@ class OfflineBatchManager:
             try:
                 with source_path.open("r", encoding="utf-8-sig", newline="") as stream:
                     reader = csv.DictReader(stream)
-                    if reader.fieldnames not in (_GAS_FIELDS, _CHINESE_GAS_FIELDS):
+                    if reader.fieldnames != _CHINESE_GAS_FIELDS:
                         raise ValidationError(
                             f"invalid gas CSV header: {source_path.name}"
                         )
@@ -539,25 +554,20 @@ class OfflineBatchManager:
     @staticmethod
     def _normalize_gas_row(row: Mapping[str, Any]) -> dict[str, Any]:
         original_row = dict(row)
-        final_column_name = str(next(reversed(original_row.keys()), "")).strip().lower()
-        final_column_value = next(reversed(original_row.values()), "")
-        overall_status = (
-            normalize_overall_gas_status(final_column_value)
-            if final_column_name in {"状态", "status", "result", "结果"}
-            else None
-        )
-        if "时间" in row:
-            status = str(row.get("状态", "")).strip()
-            translated: dict[str, Any] = {
-                "timestamp": row.get("时间", ""),
-                "sample_id": row.get("编号", ""),
-                "error": "" if status in ("", "正常") else status,
-            }
-            for channel, (value_field, unit) in _CHINESE_GAS_VALUES.items():
-                translated[f"{channel}_value"] = row.get(value_field, "")
-                translated[f"{channel}_unit"] = unit
-                translated[f"{channel}_status"] = None
-            row = translated
+        if list(original_row) != _CHINESE_GAS_FIELDS:
+            raise ValidationError("gas row must use the current Chinese seven-column schema")
+        status = str(row.get("状态", "")).strip()
+        overall_status = normalize_overall_gas_status(status)
+        translated: dict[str, Any] = {
+            "timestamp": row.get("时间", ""),
+            "sample_id": row.get("编号", ""),
+            "error": "" if status in ("", "正常") else status,
+        }
+        for channel, (value_field, unit) in _CHINESE_GAS_VALUES.items():
+            translated[f"{channel}_value"] = row.get(value_field, "")
+            translated[f"{channel}_unit"] = unit
+            translated[f"{channel}_status"] = None
+        row = translated
         timestamp = str(row.get("timestamp", "")).strip()
         try:
             parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
@@ -603,10 +613,6 @@ class OfflineBatchManager:
         if not visible_root.is_dir():
             return []
         items: list[Path] = []
-        for metadata_path in sorted(visible_root.rglob("metadata.json")):
-            relative = metadata_path.relative_to(visible_root)
-            if not cls._has_hidden_part(relative):
-                items.append(metadata_path.parent)
         for image_path in sorted(visible_root.rglob("color_*")):
             relative = image_path.relative_to(visible_root)
             if (
@@ -651,7 +657,7 @@ class OfflineBatchManager:
                 filename_timestamp = datetime.strptime(
                     match.group("date")
                     + match.group("time")
-                    + (microsecond or "000000"),
+                    + microsecond,
                     "%Y%m%d%H%M%S%f",
                 ).replace(tzinfo=_CHINA_TIMEZONE)
                 stats = None
@@ -676,9 +682,9 @@ class OfflineBatchManager:
                     image.verify()
                 destination = archive_root / relative
                 self._copy_atomic(source_path, destination)
-                timestamp_key = f"{match.group('date')}_{match.group('time')}"
-                if microsecond:
-                    timestamp_key += f"_{microsecond}"
+                timestamp_key = (
+                    f"{match.group('date')}_{match.group('time')}_{microsecond}"
+                )
                 sample_key = f"thermal_{timestamp_key}_{sample_id}"
                 if sample_key in samples:
                     raise ValidationError(f"duplicate thermal sample: {sample_key}")
@@ -698,9 +704,7 @@ class OfflineBatchManager:
                     "captured_at": (
                         stats.captured_at
                         if stats is not None
-                        else filename_timestamp.isoformat(
-                            timespec="microseconds" if microsecond else "seconds"
-                        )
+                        else filename_timestamp.isoformat(timespec="microseconds")
                     ),
                     "thermal_stored_path": str(destination),
                     "thermal_sha256": hashlib.sha256(payload).hexdigest(),
@@ -716,8 +720,6 @@ class OfflineBatchManager:
                     "thermal_metadata_status": metadata_status,
                     "visible_capture_id": (
                         f"color_{match.group('date')}_{match.group('time')}_{microsecond}"
-                        if microsecond
-                        else None
                     ),
                 }
             except Exception as exc:
@@ -762,10 +764,7 @@ class OfflineBatchManager:
                     or (directory == "thermal" and suffix == ".png")
                     or (
                         directory == "visible"
-                        and (
-                            suffix in _VISIBLE_MANIFEST_SUFFIXES
-                            or path.name.lower() == "metadata.json"
-                        )
+                        and suffix in _VISIBLE_MANIFEST_SUFFIXES
                     )
                 )
                 if supported:

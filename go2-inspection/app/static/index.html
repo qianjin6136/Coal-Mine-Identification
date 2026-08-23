@@ -51,66 +51,7 @@
         </p>
       </section>
 
-      <section class="workspace-grid" aria-label="上传和参数设置">
-        <article class="panel upload-panel">
-          <div class="panel-heading">
-            <div>
-              <p class="section-kicker">03 · 辅助手工上传</p>
-              <h2>上传单组巡检图片</h2>
-              <p>每次任务可包含 1–5 张连拍图片，上传后自动进入识别流程。</p>
-            </div>
-            <span id="file-count" class="count-pill">0 / 5</span>
-          </div>
-
-          <input id="image-input" class="visually-hidden" type="file" multiple
-                 accept=".jpg,.jpeg,.png,.bmp,image/jpeg,image/png,image/bmp">
-          <div id="drop-zone" class="drop-zone" tabindex="0" role="button"
-               aria-label="拖入图片或选择图片">
-            <div class="drop-icon" aria-hidden="true">＋</div>
-            <strong>拖入巡检图片</strong>
-            <span>或点击选择 JPG、PNG、BMP 文件</span>
-            <small>单张图片不超过 <span id="max-file-size">20 MB</span></small>
-          </div>
-
-          <div id="image-list" class="image-list" aria-live="polite"></div>
-
-          <div class="metadata-row">
-            <div>
-              <strong>任务元数据</strong>
-              <span id="metadata-status">未选择，将自动生成基础记录</span>
-            </div>
-            <label class="button button-quiet compact" for="metadata-input">
-              选择 metadata.json
-            </label>
-            <input id="metadata-input" class="visually-hidden" type="file"
-                   accept=".json,application/json">
-          </div>
-          <details id="metadata-details" class="metadata-details">
-            <summary>查看只读元数据</summary>
-            <pre id="metadata-preview">上传时将自动生成抓拍 ID、时间和空位姿。</pre>
-          </details>
-
-          <div id="upload-progress-wrap" class="progress-wrap" hidden>
-            <div class="progress-copy">
-              <span id="upload-stage">准备上传</span>
-              <strong id="upload-percent">0%</strong>
-            </div>
-            <div class="progress-track" aria-hidden="true">
-              <div id="upload-progress" class="progress-value"></div>
-            </div>
-          </div>
-
-          <div class="panel-actions">
-            <button id="clear-upload" class="button button-quiet" type="button">清空</button>
-            <button id="retry-upload" class="button button-warning" type="button" hidden>
-              重试上传
-            </button>
-            <button id="start-upload" class="button button-primary" type="button" disabled>
-              上传并识别
-            </button>
-          </div>
-        </article>
-
+      <section class="workspace-grid" aria-label="参数设置">
         <aside class="panel settings-panel">
           <div class="panel-heading">
             <div>
@@ -161,7 +102,7 @@
               <label class="setting-control" for="coal-stations">
                 <span>
                   <strong>煤堆编号</strong>
-                  <small>命中列表判定有煤堆，可用逗号或空格分隔</small>
+                  <small>现场编号列表规则，不是图像内容识别；可用逗号或空格分隔</small>
                 </span>
                 <input id="coal-stations" type="text" inputmode="numeric" autocomplete="off"
                        placeholder="例如：2, 11, 16">
@@ -169,7 +110,7 @@
               <label class="setting-control" for="cloth-stations">
                 <span>
                   <strong>布条编号</strong>
-                  <small>命中列表判定有布条，可用逗号或空格分隔</small>
+                  <small>现场编号列表规则，不是图像内容识别；可用逗号或空格分隔</small>
                 </span>
                 <input id="cloth-stations" type="text" inputmode="numeric" autocomplete="off"
                        placeholder="例如：5, 8, 13">

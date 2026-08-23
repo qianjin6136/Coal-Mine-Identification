@@ -31,7 +31,7 @@ def main() -> None:
     parser.add_argument(
         "--config",
         type=Path,
-        default=PROJECT_ROOT / "configs" / "station_marker_dataset_v1.json",
+        default=PROJECT_ROOT / "configs" / "station_marker_dataset_v2.json",
     )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()

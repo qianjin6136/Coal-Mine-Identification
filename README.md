@@ -1,239 +1,90 @@
 # Coal Mine Identification
 
-本项目用于煤矿巡检比赛中的离线数据采集与识别，分为树莓派采集端和上位机识别端。
-树莓派在巡检过程中负责采集数据和保存数据；比赛结束将完整数据复制到上位机，再进行图像识别、结果处理与报告生成。
-上位机可部署环境支持Windows11系统与Ubuntu22.04系统。
+本项目用于煤矿巡检比赛的离线数据采集、视觉识别、人工复核和正式报告生成。树莓派在巡检过程中独立保存气体、热像和可见光；比赛结束后把完整数据复制到上位机，由上位机统一导入处理。
 
-> 树莓派只运行`raspberry-pi-sensor-logger`；
-> `go2-inspection` 是上位机程序。
-> 树莓派端的完整安装、参数与逐项排错说明见[树莓派采集端部署与使用手册](raspberry-pi-sensor-logger/README.md)。
+- 树莓派只运行 `raspberry-pi-sensor-logger`。
+- 上位机只运行 `go2-inspection`，支持 64 位 Windows 11 和 Ubuntu 22.04。
+- 官方赛项原文见 [2026煤矿机器人创新大赛_赛道执行方案.docx](2026%E7%85%A4%E7%9F%BF%E6%9C%BA%E5%99%A8%E4%BA%BA%E5%88%9B%E6%96%B0%E5%A4%A7%E8%B5%9B_%E8%B5%9B%E9%81%93%E6%89%A7%E8%A1%8C%E6%96%B9%E6%A1%88.docx)。
 
-## 最新赛项范围与技术思路分享
+## 当前技术路线
 
-最新赛事清单见：[2026煤矿机器人创新大赛_赛道执行方案.docx](2026%E7%85%A4%E7%9F%BF%E6%9C%BA%E5%99%A8%E4%BA%BA%E5%88%9B%E6%96%B0%E5%A4%A7%E8%B5%9B_%E8%B5%9B%E9%81%93%E6%89%A7%E8%A1%8C%E6%96%B9%E6%A1%88.docx)
+1. 托辊卡死：读取热像 `thermal_stats_v1` 的整幅图最高温；最高温严格大于 45.0℃ 才记为异常，45.0℃本身正常。
+2. 沿线标牌：编号合法范围统一为 1～20。先检测编号牌，再识别其中数字。
+3. 煤堆与皮带布条：当前按已确认编号是否命中配置列表判定，是现场规则捷径，不是图像内容识别。
+4. 变电硐室：识别 LED 数字仪表位置/读数和红绿指示灯。
+5. 水泵硐室：当前可定位指针表，具体读数仍需下一届重点研发。
+6. 气体探测：保存 CH4、O2、CO、H2S 中文七列日志，并在报告数据中汇总。
 
-树莓派系统负责可见光、热像、气体采集， 上位机系统负责视觉识别、检测与报告生成。
-
-当前**技术路线思路**是：
-
-1. **托辊卡死检测**：热成像识别到的最高温度大于45℃；
-2. **沿线标牌点位识别**：
-通过识别识别检测对应的数字编号，由于现场皮带系统编号为 1～20，数据集范围应确定为1～20；
-   1. **皮带机异物检测**：先检测到皮带区域的标牌点位，当检测到点位时启动检测是否存在颜色鲜艳的布条；
-   2. **煤堆检测**：同样关联标牌点位，当检测到点位时启动煤堆检测；
-3. **变电硐室仪LED识别**：红绿灯识别通过颜色识别确定，LED数字仪表示数可由编号牌同样的技术路线识别数字；
-4. **水泵硐室仪表读数**：目前最难完成的一项，仪表指针较细，对于照片精度要求很高，
-目前只能够通过外形完成表位置的识别，如果后续需要进行识别表的具体示数，则需要寻找更优方案。
-
-> 赛事清单剩余内容，包括机器人自主运行、泥泞/浅水/斜坡通过、夜视遥控与位姿、自动返航、
-> 跟随能力由运动控制项目实现，不在本仓库实现范围。
-
+机器人自主行走、泥泞/浅水/斜坡通过、夜视遥控、自动返航和人员/车辆跟随属于运动控制项目，不在本仓库实现范围。
 
 ## 项目结构
 
 ```text
-Coal Mine Identification/
+Coal-Mine-Identification/
 ├── README.md
-├── raspberry-pi-sensor-logger/   # 树莓派气体、红外和 USB 相机采集
-└── go2-inspection/               # 上位机识别、训练、结果与样本
-    ├── app/
-    ├── configs/
-    ├── scripts/
-    ├── tests/
+├── 2026煤矿机器人创新大赛_赛道执行方案.docx
+├── raspberry-pi-sensor-logger/
+│   ├── src/sensor_logger/        # 气体、MLX90640 和 USB 相机采集
+│   ├── scripts/                  # 安装、服务、诊断、导出
+│   └── README.md
+└── go2-inspection/
+    ├── app/                      # FastAPI、离线导入、识别、复核、报告
+    ├── app/meters/               # 仪表识别研发基础
+    ├── configs/                  # 当前 v2 数据与运行配置
+    ├── dataset_inbox/            # 每轮巡检数据收件区
     ├── docs/
-    ├── models/
-    ├── runtime_data/
-    ├── dataset_inbox/            # 数据导入识别区
-    └── sample/                   # 训练和验证样本
+    │   ├── 部署与使用.md
+    │   └── 数据标注与模型训练.md
+    ├── scripts/                  # 安装、训练、评估、标注与健康检查
+    └── runtime_data/             # 本机数据库、归档、模型、日志和证据
 ```
 
-数据流：
+## 树莓派采集端
 
-```text
-4MZ-HH4 ─┐
-MLX90640 ├─> 树莓派本地 data/ ─> U盘导出/ssh传输 ─> dataset_inbox/ ─> 上位机识别与复核
-USB相机 ─┘
-```
-
-## 树莓派硬件连接
-
-断电后接线，不要带电插拔。
-
-### MLX90640-D55 红外热像仪
-
-| 树莓派物理引脚 | GPIO/功能 | MLX90640 |
-| --- | --- | --- |
-| 2 或 4 | 5V | VCC |
-| 6 | GND | GND |
-| 3 | BCM2 / SDA | SDA |
-| 5 | BCM3 / SCL | SCL |
-
-I2C 地址为 `0x33`。
-
-### 4MZ-HH4 四合一气体模块
-
-| 树莓派物理引脚 | GPIO/方向 | 4MZ-HH4 |
-| --- | --- | --- |
-| 2 或 4 | 5V | `+` |
-| 6 | GND | `-` |
-| 8 | BCM14 / TXD | `R` |
-| 10 | BCM15 / RXD | `T` |
-
-串口使用 9600、8N1，默认设备为 `/dev/serial0`。默认 Modbus 地址为 CH4=`0x01`、O2=`0x02`、CO=`0x03`、H2S=`0x04`。
-
-### USB 可见光相机
-
-把普通 USB UVC 相机直接插入树莓派 USB 接口。程序默认使用设备编号 `0`，在 Linux 上通常对应 `/dev/video0`，采用 V4L2、MJPG、1920×1080（1080P）、30 FPS 和 JPEG 质量 95。
-
-## 树莓派安装与运行
-
-如需从 Ubuntu 22.04 的 VS Code 把采集程序传到树莓派，可使用独立目录
-[`pi-file-transfer`](pi-file-transfer/README.md)。它只发送树莓派所需代码与脚本，默认排除
-`data/`、`logs/`、`.venv/` 和上位机程序，并在树莓派端校验上传包后再解压。
-
-推荐系统为 64 位 Raspberry Pi OS Bookworm，也支持树莓派 Ubuntu 22.04/24.04；
-Python 要求已放宽到 3.9 及以上。把 `raspberry-pi-sensor-logger` 复制到树莓派，
-不要复用 Windows 或 x86 电脑生成的 `.venv`：
-
-```powershell
-scp -r ".\raspberry-pi-sensor-logger" pi@raspberrypi.local:~/sensor-reader
-```
-
-登录树莓派后执行：
+推荐 Raspberry Pi OS Bookworm 64 位；树莓派 Ubuntu 按采集端安装脚本支持范围执行。硬件包括 4MZ-HH4 四合一气体模组、MLX90640 和 UVC USB 摄像头。
 
 ```bash
-cd ~/sensor-reader
-chmod +x scripts/*.sh
+cd raspberry-pi-sensor-logger
 ./scripts/setup_raspberry_pi.sh
-sudo reboot
-```
-
-其中第一行应按实际用户目录修改，例如 `cd ~/sensor-reader`。安装脚本会自动识别
-Raspberry Pi OS/Ubuntu 的启动配置位置、安装 ARM 版 OpenCV、创建 Linux 虚拟环境，
-并配置当前用户的串口、I2C 和相机权限。重启后先运行完整诊断：
-
-```bash
-./scripts/diagnose_hardware.sh
-```
-
-单次硬件验收要求三类设备全部成功；无需提供工位编号：
-
-```bash
-.venv/bin/python -m sensor_logger --once --require-all-hardware
-```
-
-连续巡检：
-
-```bash
-.venv/bin/python -m sensor_logger \
-  --interval 5 \
-  --camera-interval 2
-```
-
-- 气体和红外热像每 5 秒采样一次。
-- USB 相机每 2 秒拍一张彩色照片并直接写入 `data/visible`。
-- 20 分钟约生成 600 张照片；程序不会自动删除数据。
-- 日志写入 `logs/sensor_logger.log` 并自动轮转。
-- 任一路硬件暂时不可用时，默认记录该路错误并继续采集其他设备；USB 相机会在后续周期重试。
-- 加 `--require-all-hardware` 时，气体串口或热像初始化失败会立即退出，适合安装验收。
-
-安装开机服务时会自动使用当前用户名和当前项目目录，不再绑定固定账户或路径：
-
-```bash
 ./scripts/install_service.sh
-sudo systemctl status sensor-logger.service
-journalctl -u sensor-logger.service -f
 ```
 
-旧流程也可传可选工位号，例如 `./scripts/install_service.sh 08`，但该值不会写入当前
-单图数据。
-
-## 树莓派数据格式
+默认气体每 5 秒采样一次，热像与可见光每 1 秒使用同一个微秒时间戳采集。输出格式：
 
 ```text
 data/
-├── gas/
-│   └── gas_2026-02-11.csv
-├── thermal/
-│   └── thermal_20260211_073025_000001.png
-└── visible/
-    └── color_20260211_073025_706675.jpg
+├── gas/*.csv
+├── thermal/thermal_YYYYMMDD_HHMMSS_ffffff_NNNNNN.png
+└── visible/color_YYYYMMDD_HHMMSS_ffffff.jpg
 ```
 
-气体 CSV 使用 `时间、编号、CH4(%LEL)、O2(%VOL)、CO(ppm)、H2S(ppm)、状态`
-七列格式。可见光照片先写入临时文件，再原子发布为单张 JPG，因此上位机不会读到半张图片。
+气体 CSV 固定七列：`时间、编号、CH4(%LEL)、O2(%VOL)、CO(ppm)、H2S(ppm)、状态`。热像 PNG 必须携带 `thermal_stats_v1` 文本元数据。详细接线、安装、参数和排错见 [树莓派采集端说明](raspberry-pi-sensor-logger/README.md)。
 
-## U 盘导出
+## 上位机安装
 
-插入 U 盘并通过 `lsblk -f`、`findmnt` 确认挂载路径，然后执行：
+上位机需要 NVIDIA GPU。安装器读取 GPU 0 的驱动和计算能力，自动选择 cu118、cu126 或 cu130，不回退到 CPU。
 
-```bash
-./scripts/export_to_usb.sh /media/$USER/USB_NAME
-```
-
-U 盘根目录中会生成：
-
-```text
-U盘根目录/
-├── gas/
-├── thermal/
-└── visible/
-```
-
-脚本会先完整复制到 U 盘内的临时目录，再自动替换根目录中已有的 `gas`、`thermal`、
-`visible`。U 盘中的其他文件不会被删除，树莓派上的原始数据也会保留。脚本执行
-`sync` 后才报告完成；随后使用实际设备名安全卸载：
-
-```bash
-udisksctl unmount -b /dev/sda1
-```
-
-## 上位机安装与启动
-
-正式目标仍是 Ubuntu 22.04 / RTX 4060；安装脚本同时支持 Ubuntu 20.04 和 24.04。
-Ubuntu 24.04 直接使用系统 Python 3.12，Ubuntu 20.04/22.04 没有可用的系统
-Python 3.12 时才会把经过 SHA-256 校验的 CPython 3.12.13 编译到项目目录。
-使用普通登录用户进入 `go2-inspection` 后执行，不要在整个命令前加 `sudo`：
-
-```bash
-bash scripts/install_ubuntu.sh --profile gpu-4060
-bash scripts/start_server.sh
-```
-
-安装脚本固定使用 PyTorch 2.12.1 CUDA 12.6，并检查 NVIDIA 驱动、CUDA 可用性和
-RTX 4060 设备名称。如果复制来的 `.venv` 属于 Windows、其他机器或错误 Python，
-可加 `--recreate-venv`；旧环境会备份而不是删除。完整步骤和 Python 安装排错见
-Ubuntu 部署指南。
-
-Windows 可继续作为开发和现场调试环境。必须先进入 `go2-inspection`，再创建项目自己的
-虚拟环境；新克隆的源码不附带 `.venv`：
+Windows 11：
 
 ```powershell
-cd "C:\Users\qianjin\PycharmProjects\Coal-Mine-Identification-main\go2-inspection"
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-从 GitHub 克隆、安装 RTX 2050 CUDA 依赖、验证和排错的完整步骤见
-[Windows 11 环境搭建指南](go2-inspection/docs/windows11系统环境搭建.md)。
-
-启动服务：
-
-```powershell
+cd go2-inspection
+py -3.12 scripts/install.py
 .\scripts\start_server.ps1
 ```
 
-- 工作台：`http://127.0.0.1:8000/ui`
-- 健康检查：`http://127.0.0.1:8000/health`
-- API 文档：`http://127.0.0.1:8000/docs`
+Ubuntu 22.04：
 
-默认数据、数据库、处理图片和识别结果均保存在项目内的 `runtime_data/`。
+```bash
+cd go2-inspection
+bash scripts/install_ubuntu.sh
+bash scripts/start_server.sh
+```
 
-## U 盘数据导入与识别
+浏览器打开 `http://127.0.0.1:8000/ui`。完整说明见 [上位机部署与使用](go2-inspection/docs/%E9%83%A8%E7%BD%B2%E4%B8%8E%E4%BD%BF%E7%94%A8.md)。
 
-先清空收件箱中上一批的三个数据目录，再把 U 盘根目录的 `gas`、`thermal`、
-`visible` 直接复制到：
+## 离线导入与报告
+
+把树莓派一轮巡检的三个目录复制到：
 
 ```text
 go2-inspection/dataset_inbox/
@@ -242,74 +93,74 @@ go2-inspection/dataset_inbox/
 └── visible/
 ```
 
-打开工作台 `http://127.0.0.1:8000/ui`，在顶部“U 盘离线数据”区域：
+上位机只接受当前格式：
 
-1. 点击“扫描收件箱”；
-2. 确认可见光抓拍、气体记录和红外热像数量；
-3. 点击“导入并预检”，此时不会自动识别；
-4. 核对预检信息后点击“确认并开始检测”，服务才会在后台逐包处理；
-5. 检测结束后先查看并按需人工修正结果，再点击“确认结果并开放报告”；
-6. 点击“下载Word报告”；修正、重跑、删除或重试后报告会重新锁定；
-7. 失败项修复后点击“重试失败项”，再重新确认检测，成功项不会重复识别。
+- 可见光：`color_YYYYMMDD_HHMMSS_ffffff.jpg`
+- 热像：`thermal_YYYYMMDD_HHMMSS_ffffff_NNNNNN.png`，且包含 `thermal_stats_v1`
+- 气体：当前中文七列 CSV
+- 热像与可见光：完整微秒时间戳必须完全相同才关联
 
-上位机不会修改或删除 `dataset_inbox` 中的原文件。气体 CSV 会结构化入库，气体和
-红外原文件会归档到 `runtime_data/imported_batches/<batch_id>/`。上位机同时兼容新的
-`color_*.jpg` 单图与旧的“三张图片 + metadata.json”抓拍包；热像会读取PNG中的
-机器可读温度统计，以整幅图最高温严格大于 65℃ 作为疑似托辊卡死异常，并关联前后
-3 秒内最近的可信编号。同一编号的重复候选会合并，报告按位置保留最高温证据并汇总
-“已识别 X/3 处”；位置未知的超温候选只进入人工复核。所有原始热像仍完整归档。
-批次编号由三个目录中的文件路径自动生成；清空并换入
-新一批时间戳文件后会得到新编号。导入完成前不要增删文件。无元数据单图不保存
-工位号，时间按 UTC+08:00 解析。
+工作台流程为预检、确认识别、结果复核/人工修正、重跑、确认报告。视觉批次先进入编号阶段；高置信度识别到编号 1 可提前进入硐室阶段，否则达到 60 秒时切换，原因记录为 `station_timeout_60s`。
 
-树莓派保存带温度统计文字的伪彩色 PNG，并在 `thermal_stats_v1` PNG 文本元数据中
-写入采集时间、样本编号、32×24 尺寸及最低/最高/平均温度。上位机直接读取该数值，
-不对图片文字做 OCR。文件仍不包含 MLX90640 的原始 32×24 温度矩阵；若后续需要
-热点区域定位、面积分析或重新计算温度场，仍需继续扩展采集格式。
+生成报告前必须在 `go2-inspection/configs/app.json` 填写：
 
-## 样本、模型与结果
-
-- `sample/`：现有编号牌和数字表样本；新增赛项样本按对齐矩阵要求补充。
-- `models/`：上位机当前模型；基础模型位于 `models/base/`。
-- `runtime_data/`：数据库、训练数据集、模型产物、评估报告和历史运行结果。
-- `dataset_inbox/`：从 U 盘复制进来的 `gas`、`thermal`、`visible` 原始巡检数据。
-
-更详细的部署、标注和训练说明见：
-
-- [源码运行与工作台使用说明](go2-inspection/docs/源码运行与工作台使用说明.md)
-- [部署与安装指南](go2-inspection/docs/部署与安装指南.md)
-- [Ubuntu20.04与22.04部署指南](go2-inspection/docs/Ubuntu20.04与22.04部署指南.md)
-- [标注规范](go2-inspection/docs/标注规范.md)
-- [编号牌YOLO数据集与GPU训练](go2-inspection/docs/编号牌YOLO数据集与GPU训练.md)
-
-## 测试
-
-树莓派端：
-
-```bash
-cd raspberry-pi-sensor-logger
-.venv/bin/python -m pip install --requirement requirements-dev.txt
-.venv/bin/python -m pytest -q
+```json
+{
+  "report": {
+    "team_name": "填写参赛队名",
+    "track_name": "巡检类——运输巷道、硐室设备智能巡检赛（I1）"
+  }
+}
 ```
 
-上位机端：
+正式接口：
 
-```powershell
-cd go2-inspection
-python -m unittest discover -s tests -v
-```
+- `GET /api/v1/offline-batches/{batch_id}/report.html`
+- `GET /api/v1/offline-batches/{batch_id}/gas-log.csv`
 
-## 常见问题与安全
+HTML 为 UTF-8、自包含内联样式，证据图使用 data URI，固定列出官方 1～18 项；仓库结果填入第 4～9、14、15 项，其余留空。队名为空时报告接口返回 409。
 
-- 找不到 `0x33`：断电检查 MLX90640 的 VCC、GND、SDA 和 SCL。
-- `/dev/serial0` 权限不足：确认运行过初始化脚本并已重启。
-- 找不到 `/dev/video0`：运行 `v4l2-ctl --list-devices`，并关闭占用相机的程序。
-- 报 `unknown encoding: utf‑8`：说明仍在运行旧版入口；新版已把错误的 Unicode 减号修正为标准 `utf-8`。
-- 报 `externally-managed-environment`：不要使用系统 `pip` 或 `sudo pip`，应运行安装脚本创建 `.venv`。
-- ARM 上 OpenCV 安装失败或长时间编译：使用 `setup_raspberry_pi.sh`，它通过系统包安装 `python3-opencv`。
-- systemd 服务路径错误：在项目实际目录重新执行 `./scripts/install_service.sh`。
-- U 盘导出失败：确认参数是已挂载文件系统，而不是普通目录。
-- 上位机未识别可见光数据：新格式应为 `visible/color_YYYYMMDD_HHMMSS_ffffff.jpg`；
-  旧格式应同时包含 `metadata.json` 和三张 `frame_*.jpg`。
+当前数据库和运行设置都有 schema 版本。遇到本届旧文件时，应先归档，再让程序初始化新文件；程序不会自动删除、改写或迁移旧数据。
 
-本项目用于实验和比赛数据采集，不是经过认证的生命安全或工业联锁报警系统。在爆炸性环境使用任何传感器和计算设备时，必须遵守现场规范并使用合格的本安设备与防护措施。
+## 数据安全
+
+`dataset_inbox/` 中原始文件不会被修改或删除。运行归档、数据库、模型和证据保存在 `runtime_data/`，现场样本通常位于 `go2-inspection/sample/` 或外部数据盘。
+
+本项目用于比赛与实验，不是经过认证的生命安全或工业联锁系统。在爆炸性环境使用传感器和计算设备时，必须遵守现场规范并使用合格的本安设备与防护措施。
+
+## 下一届维护与赛项对照
+
+| 序号 | 官方项目 | 仓库状态 | 交接说明 |
+|---:|---|---|---|
+| 1 | 全巷道自主巡检行进 | 未实现 | 由运动控制项目负责 |
+| 2 | 泥泞区通过 | 未实现 | 由底盘与运动控制负责 |
+| 3 | 浅水区通过 | 未实现 | 由底盘防护与运动控制负责 |
+| 4 | 托辊卡死检测（3处） | 已实现 | 热像最高温严格 >45.0℃，按相同微秒编号帧定位 |
+| 5 | 皮带机异物检测 | 部分实现 | 当前布条按编号列表判定，需补真实视觉识别 |
+| 6 | 堆煤检测 | 部分实现 | 当前煤堆按编号列表判定，需补真实视觉识别与清理 |
+| 7 | 沿线标牌点位识别 | 部分实现 | 流程已具备，现有样本未完整覆盖 17～20 |
+| 8 | 变电硐室仪LED识别 | 部分实现 | 红绿灯已具备；数字表需继续扩充模型与实测 |
+| 9 | 水泵硐室仪表读数识别 | 部分实现 | 可定位表盘，可靠读数尚未完成 |
+| 10 | 夜视与红外感知 | 未实现 | 热像采集不等同于夜视行走和位姿回传 |
+| 11 | 自动返航与报告生成 | 部分实现 | HTML 报告已实现，自动返航在运动控制项目 |
+| 12 | 斜坡通过 | 未实现 | 由底盘与运动控制负责 |
+| 13 | 托辊破损检测【备选】 | 未实现 | 需独立样本、类别和定位评估 |
+| 14 | 设备表面温度检测【备选】 | 已实现 | 使用热像元数据汇总设备表面温度 |
+| 15 | 气体探测【备选】 | 已实现 | 中文七列采集、结构化汇总和独立气体日志 |
+| 16 | 粉尘/喷淋环境持续工作【备选】 | 未实现 | 属于整机防护与稳定性验证 |
+| 17 | 支持人员跟随【备选】 | 未实现 | 由运动控制/跟随项目负责 |
+| 18 | 支持车辆跟随【备选】 | 未实现 | 由运动控制/跟随项目负责 |
+
+煤堆与布条的配置入口和报告结果必须继续保留，但文档和界面都应明确标注为“编号列表现场规则”，不能宣传为视觉识别。
+
+外部资产位置：
+
+- 模型权重：`go2-inspection/runtime_data/models/`
+- 现场样本：`go2-inspection/sample/` 或交接外部数据盘
+- 每轮导入原始数据：`go2-inspection/dataset_inbox/`
+- 导入归档、数据库、证据与日志：`go2-inspection/runtime_data/`
+- 数据配置和训练方法：[数据标注与模型训练](go2-inspection/docs/%E6%95%B0%E6%8D%AE%E6%A0%87%E6%B3%A8%E4%B8%8E%E6%A8%A1%E5%9E%8B%E8%AE%AD%E7%BB%83.md)
+
+下一届优先顺序建议：先补齐编号 17～20 和复杂光照样本；再把煤堆/布条编号规则替换为真实视觉识别；随后提升变电硐室数字表和水泵指针表读数；最后补托辊破损及运动控制项目的接口联调。
+
+模型权重、现场样本、运行数据和本地验收资产均不随 Git 上传。交接时必须另行复制这些外部资产，并记录权重、配置、类别表和数据版本。

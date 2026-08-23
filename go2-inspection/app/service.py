@@ -9,7 +9,7 @@ from .domain import BoundingBox, CaptureMetadata
 from .errors import ReportNotReadyError, ValidationError
 from .inference import detector_runtime_mode
 from .pipeline import InspectionPipeline
-from .reporting import build_batch_report, render_report_docx
+from .reporting import build_batch_report, render_gas_log_csv, render_report_html
 from .result_summary import build_recognition_summary
 from .runtime_settings import RuntimeSettingsManager
 from .station_numbers import is_allowed_station_number
@@ -30,6 +30,8 @@ class InspectionService:
         runtime_settings: RuntimeSettingsManager | None = None,
         apply_runtime_settings: Callable[[Mapping[str, Any]], None] | None = None,
         inference_status_provider: Callable[[], Mapping[str, Any]] | None = None,
+        report_team_name: str = "",
+        report_track_name: str = "",
     ) -> None:
         self.repository = repository
         self.pipeline = pipeline
@@ -38,6 +40,8 @@ class InspectionService:
         self._apply_runtime_settings = apply_runtime_settings
         self._inference_status_provider = inference_status_provider
         self._runtime_lock = RLock()
+        self.report_team_name = report_team_name.strip()
+        self.report_track_name = report_track_name.strip()
         self.offline_batches: OfflineBatchManager | None = None
 
     def attach_offline_batches(self, manager: "OfflineBatchManager") -> None:
@@ -244,7 +248,7 @@ class InspectionService:
         return text
 
     def generate_offline_batch_report(self, batch_id: str) -> bytes:
-        """按需生成整批巡检 Word 报告，始终采用数据库中的有效结果。"""
+        """按需生成整批自包含 HTML 报告。"""
 
         if self.offline_batches is None:
             raise ValidationError("offline batch service is not configured")
@@ -253,6 +257,8 @@ class InspectionService:
             raise ReportNotReadyError("offline batch detection is not complete")
         if not batch.get("report_confirmed_at"):
             raise ReportNotReadyError("offline batch report has not been confirmed")
+        if not self.report_team_name:
+            raise ValidationError("请先在 configs/app.json 中配置 report.team_name")
         report_readings = (
             self.runtime_settings.snapshot().get("report_readings", {})
             if self.runtime_settings is not None
@@ -261,7 +267,20 @@ class InspectionService:
         report = build_batch_report(
             self.repository, batch_id, report_readings=report_readings
         )
-        return render_report_docx(report)
+        return render_report_html(
+            report, self.report_team_name, self.report_track_name
+        )
+
+    def generate_offline_batch_gas_log(self, batch_id: str) -> bytes:
+        """导出与正式报告分离的当前中文七列气体日志。"""
+
+        if self.offline_batches is None:
+            raise ValidationError("offline batch service is not configured")
+        batch = self.offline_batches.get_batch(batch_id)
+        if batch["status"] not in {"completed", "completed_with_errors", "failed"}:
+            raise ReportNotReadyError("offline batch detection is not complete")
+        report = build_batch_report(self.repository, batch_id)
+        return render_gas_log_csv(report)
 
     def list_captures(
         self,
@@ -388,7 +407,7 @@ class InspectionService:
             audit_reason = reason or "恢复编号模型结果"
         else:
             if not is_allowed_station_number(number):
-                raise ValidationError("station number must be an integer between 1 and 16")
+                raise ValidationError("station number must be an integer between 1 and 20")
             station = {
                 "enabled": True,
                 "status": "confirmed",
@@ -582,6 +601,15 @@ class InspectionService:
                 result["modules"] = self.pipeline.module_registry.describe(
                     detector_configured=self.pipeline.detector.configured
                 )
+                result["visual_sequence"] = {
+                    "station_timeout_seconds": float(
+                        self.pipeline.module_registry.station_timeout_seconds
+                    ),
+                    "station_one_confidence": float(
+                        self.pipeline.module_registry.station_one_confidence
+                    ),
+                    "timeout_reason": "station_timeout_60s",
+                }
         return result
 
     def get_runtime_settings(self) -> dict[str, Any]:
@@ -599,16 +627,22 @@ class InspectionService:
                 "current": self.runtime_settings.snapshot(),
                 "defaults": self.runtime_settings.defaults,
                 "limits": {
-                    "max_images": 5,
                     "max_image_bytes": self.max_image_bytes,
-                    "accepted_image_types": [
-                        "image/jpeg",
-                        "image/png",
-                        "image/bmp",
-                    ],
+                    "station_number_min": 1,
+                    "station_number_max": 20,
                 },
                 "module_status": module_status,
             }
+            if self.pipeline.module_registry is not None:
+                payload["visual_sequence"] = {
+                    "station_timeout_seconds": float(
+                        self.pipeline.module_registry.station_timeout_seconds
+                    ),
+                    "station_one_confidence": float(
+                        self.pipeline.module_registry.station_one_confidence
+                    ),
+                    "timeout_reason": "station_timeout_60s",
+                }
             if self._inference_status_provider is not None:
                 payload["inference"] = dict(self._inference_status_provider())
             return payload

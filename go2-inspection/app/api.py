@@ -1,4 +1,4 @@
-"""GO2 抓拍上传与结果查询的 FastAPI 适配层。"""
+"""GO2 离线批次导入、结果复核与报告查询的 FastAPI 适配层。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 try:
-    from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
+    from fastapi import Body, FastAPI, HTTPException, Query
     from fastapi.responses import FileResponse, HTMLResponse, Response
     from fastapi.staticfiles import StaticFiles
 except ImportError as exc:  # pragma: no cover - 仅在尚未安装依赖时触发
@@ -20,7 +20,6 @@ except ImportError as exc:  # pragma: no cover - 仅在尚未安装依赖时触�
         "bash scripts/install_ubuntu.sh (Ubuntu)."
     ) from exc
 
-from .domain import CaptureMetadata
 from .errors import (
     BatchStateConflictError,
     CaptureNotFoundError,
@@ -39,7 +38,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="GO2 Inspection API",
         version="0.1.0",
-        description="Receives GO2 images and capture poses for laptop-side inspection.",
+        description="Imports current Raspberry Pi batches for laptop-side inspection.",
     )
     static_root = Path(__file__).resolve().parent / "static"
     app.mount("/static", StaticFiles(directory=static_root), name="static")
@@ -146,7 +145,7 @@ def create_app() -> FastAPI:
         except InspectionError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.get("/api/v1/offline-batches/{batch_id}/report.docx")
+    @app.get("/api/v1/offline-batches/{batch_id}/report.html")
     def download_offline_batch_report(batch_id: str) -> Response:
         try:
             payload = service.generate_offline_batch_report(batch_id)
@@ -155,18 +154,37 @@ def create_app() -> FastAPI:
         except ReportNotReadyError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except InspectionError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        filename = f"GO2_巡检报告_{batch_id}.docx"
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        filename = f"GO2_巡检报告_{batch_id}.html"
         encoded = quote(filename)
         return Response(
             content=payload,
-            media_type=(
-                "application/vnd.openxmlformats-officedocument."
-                "wordprocessingml.document"
-            ),
+            media_type="text/html; charset=utf-8",
             headers={
                 "Content-Disposition": (
-                    f"attachment; filename=GO2_report_{batch_id}.docx; "
+                    f"attachment; filename=GO2_report_{batch_id}.html; "
+                    f"filename*=UTF-8''{encoded}"
+                )
+            },
+        )
+
+    @app.get("/api/v1/offline-batches/{batch_id}/gas-log.csv")
+    def download_offline_batch_gas_log(batch_id: str) -> Response:
+        try:
+            payload = service.generate_offline_batch_gas_log(batch_id)
+        except CaptureNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="offline batch not found") from exc
+        except ReportNotReadyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except InspectionError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        encoded = quote(f"GO2_气体日志_{batch_id}.csv")
+        return Response(
+            content=payload,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": (
+                    f"attachment; filename=GO2_gas_log_{batch_id}.csv; "
                     f"filename*=UTF-8''{encoded}"
                 )
             },
@@ -180,24 +198,6 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="offline batch not found") from exc
         except InspectionError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post("/api/v1/captures")
-    async def create_capture(
-        metadata: str = Form(...),
-        images: list[UploadFile] = File(...),
-    ) -> dict[str, object]:
-        try:
-            parsed = CaptureMetadata.from_json(metadata)
-            # UploadFile 的读取是异步 I/O；进入服务层后统一使用不可变的字节数据。
-            payloads = [
-                (upload.filename or f"frame_{index + 1:02d}.jpg", await upload.read())
-                for index, upload in enumerate(images)
-            ]
-            return service.ingest_capture(parsed, payloads)
-        except InspectionError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     @app.get("/api/v1/captures")
     def list_captures(

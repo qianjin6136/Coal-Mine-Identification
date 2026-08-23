@@ -2,7 +2,6 @@
 from __future__ import annotations
 import argparse
 import logging
-import os
 import sys
 import threading
 from datetime import datetime
@@ -56,11 +55,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--gas-interval",
-        "--interval",
-        dest="gas_interval",
         type=positive_interval,
         default=5.0,
-        help="气体采样间隔秒数（默认：5；--interval 为兼容别名）",
+        help="气体采样间隔秒数（默认：5）",
     )
     parser.add_argument(
         "--camera-interval",
@@ -95,16 +92,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=jpeg_quality,
         default=95,
         help="JPEG 质量 1-100（默认：95）",
-    )
-    parser.add_argument(
-        "--camera-id",
-        default="raspberry_pi_usb",
-        help="兼容旧启动命令保留；单图模式不写入元数据",
-    )
-    parser.add_argument(
-        "--station-id",
-        default=os.environ.get("SENSOR_LOGGER_STATION_ID"),
-        help="兼容旧启动命令保留；单图模式可省略且不写入数据",
     )
     parser.add_argument(
         "--once", action="store_true", help="只采集一组传感器数据和一组后退出"
@@ -194,22 +181,9 @@ class _UnavailableThermalCamera:
         raise OSError(self.reason)
 
 
-def _validated_identifiers(
-    parser: argparse.ArgumentParser, station_id: str | None, camera_id: str
-) -> tuple[str, str]:
-    station = (station_id or "").strip()
-    camera = camera_id.strip()
-    if len(station) > 64:
-        parser.error("--station-id 长度不能超过 64 个字符")
-    if not camera or len(camera) > 64:
-        parser.error("--camera-id 不能为空且长度不能超过 64 个字符")
-    return station, camera
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    station_id, camera_id = _validated_identifiers(parser, args.station_id, args.camera_id)
     configure_logging(args.log_level)
 
     serial_port = None
@@ -250,7 +224,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         visible_logger = VisibleCameraLogger(
             visible_camera,
-            VisiblePackageWriter(args.data_dir, station_id, camera_id),
+            VisiblePackageWriter(args.data_dir),
         )
         if args.require_all_hardware:
             try:

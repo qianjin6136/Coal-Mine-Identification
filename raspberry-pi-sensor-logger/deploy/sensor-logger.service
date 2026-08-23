@@ -6,7 +6,6 @@ After=local-fs.target
 Type=simple
 User=@@SENSOR_LOGGER_USER@@
 WorkingDirectory="@@PROJECT_ROOT@@"
-EnvironmentFile=-/etc/default/sensor-logger
 Environment=PYTHONUNBUFFERED=1
 Environment="PYTHONPATH=@@PROJECT_ROOT@@/src"
 ExecStart="@@VENV_PYTHON@@" -m sensor_logger --gas-interval 5 --camera-interval 1

@@ -78,20 +78,16 @@ ARM 树莓派通过 `apt` 安装 `python3-opencv`，避免 `pip` 在设备上长
 
 ## 3. 复制代码
 
-如果发送端是 Ubuntu 22.04，并希望直接在 VS Code 中操作，推荐使用仓库根目录下的独立工具
-[`pi-file-transfer`](../pi-file-transfer/README.md)。它会只打包本采集端所需文件，保护树莓派已有的
-`data/`、`logs/` 和 `.venv/`，并在远端校验上传包。
-
 在 Windows PowerShell 中，只复制树莓派采集端即可：
 
 ```powershell
-scp -r ".\raspberry-pi-sensor-logger" pi@raspberrypi.local:~/sensor-reader
+scp -r ".\raspberry-pi-sensor-logger" pi@raspberrypi.local:~/raspberry-pi-sensor-logger
 ```
 
 也可以使用树莓派 IP：
 
 ```powershell
-scp -r ".\raspberry-pi-sensor-logger" pi@192.168.1.50:~/sensor-reader
+scp -r ".\raspberry-pi-sensor-logger" pi@192.168.1.50:~/raspberry-pi-sensor-logger
 ```
 
 不要把 `go2-inspection` 当作树莓派采集程序。它面向带 NVIDIA GPU 的上位机。也不应复制 Windows 的 `.venv` 作为树莓派运行环境；不同操作系统和 CPU 架构的虚拟环境不能通用。
@@ -106,8 +102,6 @@ chmod +x scripts/*.sh
 ./scripts/setup_raspberry_pi.sh
 sudo reboot
 ```
-
-旧命令 `./scripts/setup_ubuntu.sh` 仍可使用，它会转到同一个安装程序。
 
 安装程序会完成以下工作：
 
@@ -161,7 +155,7 @@ cd ~/raspberry-pi-sensor-logger
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `--gas-interval` | `5` 秒 | 气体采样周期；`--interval` 是兼容别名 |
+| `--gas-interval` | `5` 秒 | 气体采样周期 |
 | `--camera-interval` | `1` 秒 | 热像与 USB 相机共用的图像采集周期 |
 | `--serial-port` | `/dev/serial0` | 气体模组串口 |
 | `--camera-device` | `0` | OpenCV 编号，也可写 `/dev/video0` |
@@ -189,8 +183,6 @@ cd ~/raspberry-pi-sensor-logger
 ./scripts/install_service.sh
 ```
 
-如旧流程仍需传工位号，可使用 `./scripts/install_service.sh 08`；当前单图文件格式不依赖工位号。
-
 常用管理命令：
 
 ```bash
@@ -206,7 +198,7 @@ sudo systemctl disable sensor-logger.service
 ## 8. 数据与日志
 
 ```text
-sensor-reader/
+raspberry-pi-sensor-logger/
 ├── data/
 │   ├── gas/
 │   │   └── gas_2026-08-06.csv
@@ -304,10 +296,8 @@ cat /etc/systemd/system/sensor-logger.service
 覆盖代码后不必重新配置 I2C/UART，但应同步 Python 依赖并重启服务：
 
 ```bash
-cd ~/sensor-reader
+cd ~/raspberry-pi-sensor-logger
 .venv/bin/python -m pip install --editable .
-.venv/bin/python -m pip install --requirement requirements-dev.txt
-.venv/bin/python -m pytest -q
 sudo systemctl restart sensor-logger.service
 ```
 

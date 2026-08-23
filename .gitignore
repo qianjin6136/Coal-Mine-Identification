@@ -28,6 +28,15 @@ htmlcov/
 coverage.xml
 *.cover
 
+# Local-only verification assets (never publish to GitHub)
+/go2-inspection/tests/
+/raspberry-pi-sensor-logger/tests/
+/raspberry-pi-sensor-logger/checks/
+/go2-inspection/requirements-dev.txt
+/raspberry-pi-sensor-logger/requirements-dev.txt
+**/test_*.py
+**/*_test.py
+
 # IDE / editor
 .idea/
 .vscode/

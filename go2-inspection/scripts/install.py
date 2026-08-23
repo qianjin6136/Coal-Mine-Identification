@@ -19,7 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 VENV_ROOT = PROJECT_ROOT / ".venv"
 SUPPORTED_SYSTEMS = {"Windows", "Linux"}
 SUPPORTED_MACHINES = {"AMD64", "x86_64"}
-SUPPORTED_UBUNTU_RELEASES = {"20.04", "22.04", "24.04"}
+SUPPORTED_UBUNTU_RELEASES = {"22.04"}
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -182,10 +182,16 @@ def detect_environment(
     machine: str | None = None,
     nvidia_smi: str | None = None,
     os_release: dict[str, str] | None = None,
+    windows_release: str | None = None,
 ) -> tuple[str, GpuInfo, CudaProfile]:
     detected_system = system or platform.system()
     detected_machine = machine or platform.machine()
-    validate_host(detected_system, detected_machine, os_release=os_release)
+    validate_host(
+        detected_system,
+        detected_machine,
+        os_release=os_release,
+        windows_release=windows_release,
+    )
     gpu = query_gpu0(nvidia_smi)
     return detected_system, gpu, select_cuda_profile(detected_system, gpu)
 
@@ -195,6 +201,7 @@ def validate_host(
     machine: str,
     *,
     os_release: dict[str, str] | None = None,
+    windows_release: str | None = None,
 ) -> None:
     if system not in SUPPORTED_SYSTEMS:
         raise InstallError(
@@ -204,6 +211,12 @@ def validate_host(
         raise InstallError(
             f"不支持的系统架构：{machine}；GPU 上位机必须使用 x86_64。"
         )
+    if system == "Windows":
+        release = windows_release or platform.release()
+        if release != "11":
+            raise InstallError(
+                f"不支持的 Windows：{release}；上位机仅支持 Windows 11。"
+            )
     if system == "Linux":
         if os_release is None:
             try:
@@ -215,7 +228,7 @@ def validate_host(
         if distribution != "ubuntu" or release not in SUPPORTED_UBUNTU_RELEASES:
             raise InstallError(
                 f"不支持的 Linux：{distribution} {release}；仅支持 Ubuntu "
-                "20.04、22.04 和 24.04。"
+                "22.04。"
             )
 
 
@@ -246,7 +259,6 @@ def build_pip_commands(
     python_exe: Path,
     profile: CudaProfile,
     *,
-    dev: bool,
     pypi_index: str | None,
 ) -> list[list[str]]:
     prefix = [str(python_exe), "-m", "pip", "install"]
@@ -260,16 +272,9 @@ def build_pip_commands(
     ]
     requirements = prefix + ["--requirement", str(PROJECT_ROOT / "requirements.txt")]
     commands = [upgrade, torch_install, requirements]
-    if dev:
-        commands.append(
-            prefix
-            + ["--requirement", str(PROJECT_ROOT / "requirements-dev.txt")]
-        )
     if pypi_index:
         upgrade.extend(["--index-url", pypi_index])
         requirements.extend(["--index-url", pypi_index])
-        if dev:
-            commands[-1].extend(["--index-url", pypi_index])
     return commands
 
 
@@ -324,7 +329,6 @@ def prepare_venv(*, recreate: bool) -> Path:
 def verify_environment(profile: CudaProfile) -> None:
     try:
         import cv2  # noqa: F401
-        import docx  # noqa: F401
         import fastapi  # noqa: F401
         import numpy  # noqa: F401
         import PIL  # noqa: F401
@@ -363,7 +367,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="自动检测 NVIDIA GPU，并安装匹配的 GO2 上位机 CUDA 环境。"
     )
-    parser.add_argument("--dev", action="store_true", help="追加开发和测试依赖")
     parser.add_argument(
         "--detect-only",
         action="store_true",
@@ -396,14 +399,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         python_exe = prepare_venv(recreate=args.recreate_venv)
         pypi_index = os.environ.get("GO2_PIP_INDEX_URL") or None
         for command in build_pip_commands(
-            python_exe, profile, dev=args.dev, pypi_index=pypi_index
+            python_exe, profile, pypi_index=pypi_index
         ):
             _run(command)
         _run([str(python_exe), str(Path(__file__).resolve()), "--verify"])
-        if args.dev:
-            _run(
-                [str(python_exe), "-m", "unittest", "discover", "-s", "tests", "-v"]
-            )
         print("安装完成。启动服务：")
         print(
             "  .\\scripts\\start_server.ps1"

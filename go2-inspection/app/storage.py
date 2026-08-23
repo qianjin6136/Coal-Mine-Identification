@@ -25,6 +25,7 @@ _ALLOWED_IMAGE_SIGNATURES = (
 
 _TERMINAL_BATCH_STATUSES = {"completed", "completed_with_errors", "failed"}
 _ACTIVE_BATCH_STATUSES = {"queued", "running"}
+DATABASE_SCHEMA_VERSION = 1
 
 
 def portable_file_name(name: str) -> str:
@@ -91,11 +92,37 @@ class CaptureRepository:
             connection.close()
 
     def _initialize(self) -> None:
-        """以可重复执行的方式创建数据库表。"""
+        """创建当前数据库；旧版本必须由操作者归档后重新初始化。"""
 
         with self._connection() as connection:
+            existing_tables = {
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' "
+                    "AND name NOT LIKE 'sqlite_%'"
+                ).fetchall()
+            }
+            if existing_tables and "app_schema" not in existing_tables:
+                raise ValidationError(
+                    "检测到旧版数据库。请先归档该 SQLite 文件，再重新启动以创建当前数据库；"
+                    "程序不会自动迁移或改写旧数据。"
+                )
+            if "app_schema" in existing_tables:
+                row = connection.execute(
+                    "SELECT version FROM app_schema WHERE id = 1"
+                ).fetchone()
+                if row is None or int(row["version"]) != DATABASE_SCHEMA_VERSION:
+                    raise ValidationError(
+                        "数据库 schema 版本不受支持。请归档旧库并重新初始化。"
+                    )
             connection.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS app_schema (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    version INTEGER NOT NULL
+                );
+                INSERT OR IGNORE INTO app_schema (id, version) VALUES (1, 1);
+
                 CREATE TABLE IF NOT EXISTS captures (
                     capture_id TEXT PRIMARY KEY,
                     capture_time TEXT NOT NULL,
@@ -227,83 +254,9 @@ class CaptureRepository:
                 ON batch_capture_items(batch_id, status);
                 CREATE INDEX IF NOT EXISTS idx_sensor_samples_time
                 ON sensor_samples(batch_id, captured_at);
+                CREATE INDEX IF NOT EXISTS idx_sensor_samples_visible
+                ON sensor_samples(batch_id, visible_capture_id);
                 """
-            )
-            self._ensure_column(
-                connection,
-                "offline_batches",
-                "detection_confirmed_at",
-                "TEXT",
-            )
-            for column, declaration in (
-                ("thermal_minimum_c", "REAL"),
-                ("thermal_maximum_c", "REAL"),
-                ("thermal_average_c", "REAL"),
-                ("thermal_metadata_status", "TEXT"),
-                ("sample_type", "TEXT"),
-                ("visible_capture_id", "TEXT"),
-                ("gas_overall_status", "TEXT"),
-            ):
-                self._ensure_column(
-                    connection,
-                    "sensor_samples",
-                    column,
-                    declaration,
-                )
-            connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_sensor_samples_visible "
-                "ON sensor_samples(batch_id, visible_capture_id)"
-            )
-            self._ensure_column(
-                connection,
-                "offline_batches",
-                "report_confirmed_at",
-                "TEXT",
-            )
-            self._ensure_column(
-                connection,
-                "offline_batches",
-                "manual_readings_json",
-                "TEXT NOT NULL DEFAULT '{}'",
-            )
-            # 旧版本中的 queued/running 表示已自动进入识别。升级到确认制后，
-            # 未留下确认时间的任务必须退回待确认，不能在服务启动时继续运行。
-            connection.execute(
-                """
-                UPDATE batch_capture_items SET status = 'pending'
-                WHERE status = 'running'
-                  AND batch_id IN (
-                      SELECT batch_id FROM offline_batches
-                      WHERE status = 'running' AND detection_confirmed_at IS NULL
-                  )
-                """
-            )
-            connection.execute(
-                """
-                UPDATE offline_batches
-                SET status = 'awaiting_detection_confirmation',
-                    started_at = NULL, finished_at = NULL, error = NULL
-                WHERE status IN ('queued', 'running')
-                  AND detection_confirmed_at IS NULL
-                """
-            )
-
-    @staticmethod
-    def _ensure_column(
-        connection: sqlite3.Connection,
-        table: str,
-        column: str,
-        declaration: str,
-    ) -> None:
-        """为既有 SQLite 库幂等补列。表名和字段声明只由代码常量提供。"""
-
-        columns = {
-            str(row["name"])
-            for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
-        }
-        if column not in columns:
-            connection.execute(
-                f"ALTER TABLE {table} ADD COLUMN {column} {declaration}"
             )
 
     def capture_exists(self, capture_id: str) -> bool:

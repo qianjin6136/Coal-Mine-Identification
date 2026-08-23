@@ -108,11 +108,8 @@ class UsbCamera:
 class VisiblePackageWriter:
     """把所有彩色照片直接保存到同一个 data/visible 目录。"""
 
-    def __init__(self, root: Path, station_id: str, camera_id: str) -> None:
-        # station_id 和 camera_id 保留在参数中，以兼容现有 cli.py 的调用。
+    def __init__(self, root: Path) -> None:
         self.directory = Path(root) / "visible"
-        self.station_id = station_id
-        self.camera_id = camera_id
 
     def write(
         self,
@@ -126,11 +123,8 @@ class VisiblePackageWriter:
         capture_id = f"color_{timestamp:%Y%m%d_%H%M%S_%f}"
         final_path = self.directory / f"{capture_id}.jpg"
 
-        # 微秒时间戳通常不会重复；仍保留冲突保护，避免覆盖已有照片。
-        suffix = 1
-        while final_path.exists():
-            final_path = self.directory / f"{capture_id}_{suffix:02d}.jpg"
-            suffix += 1
+        if final_path.exists():
+            raise FileExistsError(f"同一微秒的可见光照片已存在：{final_path.name}")
 
         temporary_path = self.directory / f".{final_path.name}.{uuid4().hex}.tmp"
         try:

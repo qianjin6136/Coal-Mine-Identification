@@ -14,7 +14,7 @@ def runtime_mode_for_backend(backend: str) -> str:
 
 
 def detector_runtime_mode(detector: object) -> str:
-    """返回检测器声明的控制台模式，兼容旧检测器实现。"""
+    """返回检测器声明的控制台模式。"""
 
     declared = getattr(detector, "runtime_mode", None)
     if declared:

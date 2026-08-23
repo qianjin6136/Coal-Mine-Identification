@@ -15,13 +15,8 @@ MODULE_IDS = (
     "indicator_lights",
     "analog_meter",
 )
-
-RETIRED_MODULE_IDS = {
-    "tool_and_safety_sign", "coal_presence", "foreign_object", "digital_meter"
-}
-RETIRED_SETTING_SECTIONS = {"coal_presence", "digital_meter"}
-
-INFERENCE_MODES = {"noop", "gpu", "json_replay", "field_cv"}
+RUNTIME_SETTINGS_SCHEMA_VERSION = 1
+INFERENCE_MODES = {"noop", "gpu"}
 
 
 class RuntimeSettingsManager:
@@ -78,34 +73,13 @@ class RuntimeSettingsManager:
             ) from exc
         if not isinstance(raw, Mapping):
             raise ConfigurationError("runtime settings must be a JSON object")
+        if raw.get("schema_version") != RUNTIME_SETTINGS_SCHEMA_VERSION:
+            raise ConfigurationError(
+                "运行设置 schema 版本不受支持。请归档该文件后重新启动；"
+                "程序不会自动迁移或改写旧设置。"
+            )
         try:
-            migrated = deepcopy(dict(raw))
-            retired_present = False
-            legacy_coal = migrated.get("coal_presence")
-            if isinstance(legacy_coal, Mapping) and "coal_rule" not in migrated:
-                migrated["coal_rule"] = {
-                    "station_numbers": list(
-                        legacy_coal.get("abnormal_station_numbers", [])
-                    )
-                }
-            for section in RETIRED_SETTING_SECTIONS:
-                if section in migrated:
-                    retired_present = True
-                    migrated.pop(section, None)
-            raw_modules = migrated.get("modules")
-            if isinstance(raw_modules, Mapping):
-                modules = dict(raw_modules)
-                retired_present = (
-                    bool(RETIRED_MODULE_IDS.intersection(modules))
-                    or retired_present
-                )
-                for module_id in RETIRED_MODULE_IDS:
-                    modules.pop(module_id, None)
-                migrated["modules"] = modules
-            loaded = self._merge_patch(self._defaults, migrated)
-            if retired_present:
-                self._persist(loaded)
-            return loaded
+            return self._validate_complete(raw)
         except ValidationError as exc:
             raise ConfigurationError(f"invalid runtime settings: {exc}") from exc
 
@@ -123,6 +97,7 @@ class RuntimeSettingsManager:
 
     def _validate_complete(self, settings: Mapping[str, Any]) -> dict[str, Any]:
         expected = {
+            "schema_version": None,
             "detector": {"confidence", "mode"},
             "pipeline": {"fusion_iou"},
             "coal_rule": {"station_numbers"},
@@ -135,7 +110,11 @@ class RuntimeSettingsManager:
                 "runtime settings must contain detector, pipeline, coal_rule, "
                 "cloth_rule, report_readings and modules"
             )
+        if settings.get("schema_version") != RUNTIME_SETTINGS_SCHEMA_VERSION:
+            raise ValidationError("unsupported runtime settings schema version")
         for section, keys in expected.items():
+            if section == "schema_version":
+                continue
             value = settings.get(section)
             if not isinstance(value, Mapping) or set(value) != keys:
                 raise ValidationError(
@@ -156,6 +135,8 @@ class RuntimeSettingsManager:
             "report_readings": {"digital_meter", "analog_meters"},
             "modules": set(MODULE_IDS),
         }
+        if "schema_version" in patch:
+            raise ValidationError("schema_version cannot be changed at runtime")
         unknown_sections = set(patch) - set(allowed)
         if unknown_sections:
             raise ValidationError(
@@ -179,7 +160,7 @@ class RuntimeSettingsManager:
         detector_mode = str(settings["detector"]["mode"]).strip()
         if detector_mode not in INFERENCE_MODES:
             raise ValidationError(
-                "detector.mode must be noop, gpu or json_replay"
+                "detector.mode must be noop or gpu"
             )
         detector_confidence = _bounded_float(
             settings["detector"]["confidence"],
@@ -211,6 +192,7 @@ class RuntimeSettingsManager:
                 raise ValidationError(f"modules.{module_id} must be a boolean")
             modules[module_id] = enabled
         return {
+            "schema_version": RUNTIME_SETTINGS_SCHEMA_VERSION,
             "detector": {
                 "mode": detector_mode,
                 "confidence": detector_confidence,
@@ -242,6 +224,7 @@ def build_runtime_defaults(
     cloth_config = module_config.get("cloth_rule", {})
     reading_config = module_config.get("report_readings", {})
     return {
+        "schema_version": RUNTIME_SETTINGS_SCHEMA_VERSION,
         "detector": {
             "mode": detector_mode,
             "confidence": detector_confidence,
@@ -303,9 +286,9 @@ def _station_number_list(value: Any, section: str) -> list[int]:
         raise ValidationError(f"{section}.station_numbers must be a list")
     normalized: list[int] = []
     for item in value:
-        if isinstance(item, bool) or not isinstance(item, int) or not 1 <= item <= 16:
+        if isinstance(item, bool) or not isinstance(item, int) or not 1 <= item <= 20:
             raise ValidationError(
-                f"{section} station numbers must be integers between 1 and 16"
+                f"{section} station numbers must be integers between 1 and 20"
             )
         normalized.append(item)
     return sorted(set(normalized))

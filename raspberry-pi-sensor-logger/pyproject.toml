@@ -21,8 +21,3 @@ sensor-logger = "sensor_logger.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.pytest.ini_options]
-addopts = "-ra"
-pythonpath = ["src"]
-testpaths = ["tests", "checks"]

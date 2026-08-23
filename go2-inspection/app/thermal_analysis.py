@@ -17,7 +17,6 @@ THERMAL_STATS_SCHEMA_VERSION = 1
 THERMAL_SENSOR_WIDTH = 32
 THERMAL_SENSOR_HEIGHT = 24
 THERMAL_THRESHOLD_C = 45.0
-THERMAL_ASSOCIATION_WINDOW_SECONDS = 3.0
 CHINA_TIMEZONE = timezone(timedelta(hours=8))
 
 
@@ -107,9 +106,8 @@ def analyze_thermal_samples(
     captures: Sequence[Mapping[str, Any]],
     *,
     threshold_c: float = THERMAL_THRESHOLD_C,
-    association_window_seconds: float = THERMAL_ASSOCIATION_WINDOW_SECONDS,
 ) -> ThermalAnalysis:
-    """按最高温生成异常候选，并关联最近的可信编号。"""
+    """按最高温生成异常候选，并关联相同微秒时间戳的可见光编号。"""
 
     recognized = _recognized_station_captures(captures)
     thermal_rows = [sample for sample in samples if sample.get("thermal_stored_path")]
@@ -126,20 +124,14 @@ def analyze_thermal_samples(
         readable.append((sample, maximum, captured_at))
 
     raw_candidates: list[tuple[Mapping[str, Any], float, datetime]] = [
-        item for item in readable if item[1] >= threshold_c
+        item for item in readable if item[1] > threshold_c
     ]
     raw_candidates.sort(key=lambda item: (item[2], str(item[0].get("sample_key") or "")))
 
     candidates: list[ThermalEvent] = []
     for sample, maximum, captured_at in raw_candidates:
         visible_capture_id = str(sample.get("visible_capture_id") or "")
-        station = (
-            _station_for_capture_id(visible_capture_id, recognized)
-            if visible_capture_id
-            else _nearest_station(
-                captured_at, recognized, association_window_seconds
-            )
-        )
+        station = _station_for_capture_id(visible_capture_id, recognized)
         station_number = station[1] if station is not None else None
         event = ThermalEvent(
             sample_key=str(sample.get("sample_key") or ""),
@@ -185,31 +177,6 @@ def _recognized_station_captures(
             (captured_at, number, str(capture.get("capture_id") or ""), confidence)
         )
     return result
-
-
-def _nearest_station(
-    captured_at: datetime,
-    recognized: Sequence[tuple[datetime, int, str, float]],
-    window_seconds: float,
-) -> tuple[float, int, str] | None:
-    candidates = [
-        (
-            abs((station_time - captured_at).total_seconds()),
-            number,
-            capture_id,
-            confidence,
-            station_time,
-        )
-        for station_time, number, capture_id, confidence in recognized
-        if abs((station_time - captured_at).total_seconds()) <= window_seconds
-    ]
-    if not candidates:
-        return None
-    delta, number, capture_id, _, _ = min(
-        candidates,
-        key=lambda item: (item[0], -item[3], item[4], item[2]),
-    )
-    return delta, number, capture_id
 
 
 def _station_for_capture_id(

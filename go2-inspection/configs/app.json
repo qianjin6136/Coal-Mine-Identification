@@ -13,5 +13,9 @@
   },
   "pipeline": {
     "fusion_iou": 0.45
+  },
+  "report": {
+    "team_name": "",
+    "track_name": "巡检类——运输巷道、硐室设备智能巡检赛（I1）"
   }
 }

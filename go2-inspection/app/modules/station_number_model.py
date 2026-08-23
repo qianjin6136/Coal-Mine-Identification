@@ -36,7 +36,7 @@ class StationNumberRecognition:
 
 
 class StationNumberTemplateModel:
-    """保存 1～16 号白色字形模板，并使用带平移容差的 Dice 距离分类。"""
+    """保存 1～20 号白色字形模板，并使用带平移容差的 Dice 距离分类。"""
 
     def __init__(
         self,
@@ -370,48 +370,18 @@ def train_station_number_model(
 def load_station_number_samples(
     samples_config_path: Path,
 ) -> list[tuple[int, Path]]:
-    """加载旧版单文件映射或按数字子目录自动发现的多样本配置。"""
+    """按当前 v2 配置从数字子目录发现多样本。"""
 
     config_path = Path(samples_config_path).resolve()
     config = json.loads(config_path.read_text(encoding="utf-8"))
     if not isinstance(config, Mapping):
         raise ValidationError("station number sample configuration must be an object")
     project_root = Path(__file__).resolve().parents[2]
-    if "dataset_root" in config:
-        return _discover_station_number_samples(config, project_root)
-
-    samples: list[tuple[int, Path]] = []
-    for configured_label, source_value in config.items():
-        try:
-            label = int(configured_label)
-        except (TypeError, ValueError) as exc:
-            raise ValidationError(
-                f"station number label must be an integer: {configured_label}"
-            ) from exc
-        values = (
-            list(source_value)
-            if isinstance(source_value, Sequence)
-            and not isinstance(source_value, (str, bytes))
-            else [source_value]
+    if "dataset_root" not in config:
+        raise ValidationError(
+            "station number samples must use the current v2 dataset_root schema"
         )
-        for value in values:
-            source_path = _resolve_station_path(value, project_root)
-            if source_path.is_dir():
-                directory_samples = _image_files(source_path, _default_extensions())
-                if not directory_samples:
-                    raise ValidationError(
-                        f"station sample directory contains no images: {source_path}"
-                    )
-                samples.extend((label, path) for path in directory_samples)
-                continue
-            if len(values) == 1 and source_path.stem != str(label):
-                raise ValidationError(
-                    f"station sample filename must match its label: "
-                    f"{source_path.name} != {label}{source_path.suffix}"
-                )
-            _validate_sample_filename(label, source_path)
-            samples.append((label, source_path))
-    return _validate_discovered_samples(samples)
+    return _discover_station_number_samples(config, project_root)
 
 
 def _discover_station_number_samples(

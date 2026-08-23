@@ -6,7 +6,6 @@ from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
-import sqlite3
 from typing import Any, Iterable, Mapping, Sequence
 
 
@@ -90,18 +89,12 @@ def inspect_dataset(
     """扫描图片、解析同目录元数据并计算可重复的轻量质量指标。"""
 
     source_root = Path(source_root).resolve()
-    database_metadata, database_path = _database_metadata_index(source_root)
     records: list[DatasetRecord] = []
     digest_owner: dict[str, int] = {}
     perceptual_owner: dict[str, int] = {}
     for image_path in discover_images(source_root):
         relative_path = image_path.relative_to(source_root)
         metadata, metadata_path = _load_metadata(image_path)
-        if metadata_path is None:
-            database_value = database_metadata.get(image_path.parent.name)
-            if database_value is not None:
-                metadata = database_value
-                metadata_path = database_path
         capture_id = _capture_id(metadata, image_path)
         batch_id = str(
             metadata.get("batch_id")
@@ -353,39 +346,6 @@ def _load_metadata(image_path: Path) -> tuple[dict[str, Any], Path | None]:
         if isinstance(value, Mapping):
             return dict(value), candidate
     return {}, None
-
-
-def _database_metadata_index(
-    source_root: Path,
-) -> tuple[dict[str, dict[str, Any]], Path | None]:
-    """在扫描 runtime_data/incoming 时兼容读取早期 SQLite 元数据。"""
-
-    candidates = (
-        source_root.parent / "database" / "inspection.db",
-        source_root / "database" / "inspection.db",
-    )
-    database_path = next((path for path in candidates if path.is_file()), None)
-    if database_path is None:
-        return {}, None
-    try:
-        connection = sqlite3.connect(database_path)
-        rows = connection.execute(
-            "SELECT capture_id, metadata_json FROM captures"
-        ).fetchall()
-    except sqlite3.Error:
-        return {}, None
-    finally:
-        if "connection" in locals():
-            connection.close()
-    result: dict[str, dict[str, Any]] = {}
-    for capture_id, payload in rows:
-        try:
-            value = json.loads(payload)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, Mapping):
-            result[str(capture_id)] = dict(value)
-    return result, database_path
 
 
 def _capture_id(metadata: Mapping[str, Any], image_path: Path) -> str:

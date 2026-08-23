@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from .runtime_settings import RETIRED_MODULE_IDS
-
-
 MODULE_NAMES = {
     "coal_rule": "煤堆编号规则",
     "cloth_rule": "皮带布条编号规则",
@@ -14,9 +11,6 @@ MODULE_NAMES = {
     "indicator_lights": "红绿指示灯",
     "analog_meter": "水泵指针表（检出）",
 }
-
-# 只在读取历史结果时过滤；不会改写原始识别 JSON。
-RETIRED_OBJECT_TYPES = {"tool", "safety_sign", "coal_pile"}
 
 _PRIMARY_PRIORITY = {
     "station_number": 0,
@@ -26,8 +20,7 @@ _PRIMARY_PRIORITY = {
     "analog_meter": 4,
     "manual_review": 5,
     "yolo": 6,
-    "json_replay": 7,
-    "detector": 8,
+    "detector": 7,
 }
 
 
@@ -58,8 +51,6 @@ def build_recognition_summary(
         for index, raw_object in enumerate(raw_objects):
             if not isinstance(raw_object, Mapping):
                 continue
-            if str(raw_object.get("type") or "") in RETIRED_OBJECT_TYPES:
-                continue
             label = str(
                 raw_object.get("class_cn")
                 or raw_object.get("class")
@@ -88,7 +79,7 @@ def build_recognition_summary(
     raw_modules = result.get("modules")
     if isinstance(raw_modules, Mapping):
         for module_id, raw_module in raw_modules.items():
-            if str(module_id) in RETIRED_MODULE_IDS or module_id == "visual_sequence":
+            if module_id == "visual_sequence":
                 continue
             if not isinstance(raw_module, Mapping):
                 continue
@@ -142,8 +133,6 @@ def _detector_source(
     mode = detector.get("mode") if isinstance(detector, Mapping) else None
     if mode == "gpu":
         return {"kind": "detector", "id": "yolo", "name": "YOLO 目标检测"}
-    if mode == "json_replay":
-        return {"kind": "detector", "id": "json_replay", "name": "回放目标检测"}
     return {"kind": "detector", "id": "detector", "name": "目标检测"}
 
 

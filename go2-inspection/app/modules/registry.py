@@ -23,7 +23,7 @@ class ModuleRegistry:
         self,
         modules: Sequence[InspectionModule],
         *,
-        station_timeout_seconds: float = 20.0,
+        station_timeout_seconds: float = 60.0,
         station_one_confidence: float = 0.46,
     ) -> None:
         self.modules = tuple(modules)
@@ -145,7 +145,7 @@ def build_module_registry_from_config(
             AnalogMeterModule(config.get("analog_meter", {})),
         ],
         station_timeout_seconds=float(
-            sequence.get("station_timeout_seconds", 20.0)
+            sequence.get("station_timeout_seconds", 60.0)
         ),
         station_one_confidence=float(
             sequence.get("station_one_confidence", 0.46)

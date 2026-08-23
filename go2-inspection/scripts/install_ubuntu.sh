@@ -18,14 +18,12 @@ venv_root="${project_root}/.venv"
 install_system_deps=true
 force_source_build=false
 recreate_venv=false
-install_dev=false
 
 usage() {
     cat <<'EOF'
 Usage: bash scripts/install_ubuntu.sh [options]
 
 Options:
-  --dev              Also install development/test dependencies and run tests.
   --skip-system-deps Do not run apt-get; required packages must already exist.
   --build-python     Build the project-local CPython 3.12.13 even if python3.12 exists.
   --recreate-venv    Back up the existing .venv and create a clean Linux environment.
@@ -42,10 +40,6 @@ EOF
 
 while (($# > 0)); do
     case "$1" in
-        --dev)
-            install_dev=true
-            shift
-            ;;
         --skip-system-deps)
             install_system_deps=false
             shift
@@ -87,13 +81,10 @@ if [[ "${ID:-}" != "ubuntu" ]]; then
     echo "This installer supports Ubuntu only; detected: ${ID:-unknown}" >&2
     exit 1
 fi
-case "${VERSION_ID:-}" in
-    20.04|22.04|24.04) ;;
-    *)
-        echo "Supported releases are Ubuntu 20.04, 22.04 and 24.04; detected: ${VERSION_ID:-unknown}" >&2
-        exit 1
-        ;;
-esac
+if [[ "${VERSION_ID:-}" != "22.04" ]]; then
+    echo "Supported release is Ubuntu 22.04 only; detected: ${VERSION_ID:-unknown}" >&2
+    exit 1
+fi
 
 if [[ "$(uname -m)" != "x86_64" ]]; then
     echo "GPU 上位机要求 x86_64 Ubuntu，当前架构：$(uname -m)。" >&2
@@ -135,18 +126,7 @@ run_as_root() {
 
 install_system_dependencies() {
     run_as_root apt-get update
-    if [[ "${VERSION_ID}" == "24.04" && "${force_source_build}" == false ]]; then
-        echo "Ubuntu 24.04：安装系统 Python 3.12，不执行源码编译。"
-        run_as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            ca-certificates \
-            curl \
-            libglib2.0-0 \
-            libgl1 \
-            python3.12 \
-            python3.12-dev \
-            python3.12-venv
-    else
-        echo "Ubuntu ${VERSION_ID}：准备 CPython ${python_version} 源码构建依赖。"
+    echo "Ubuntu ${VERSION_ID}：准备 CPython ${python_version} 源码构建依赖。"
         run_as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y \
             build-essential \
             ca-certificates \
@@ -168,7 +148,6 @@ install_system_dependencies() {
             uuid-dev \
             xz-utils \
             zlib1g-dev
-    fi
 }
 
 build_project_python() (
@@ -309,9 +288,6 @@ export GO2_PIP_INDEX_URL="${GO2_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn
 installer_args=()
 if [[ "${recreate_venv}" == true ]]; then
     installer_args+=(--recreate-venv)
-fi
-if [[ "${install_dev}" == true ]]; then
-    installer_args+=(--dev)
 fi
 "${python_exe}" "${project_root}/scripts/install.py" "${installer_args[@]}"
 

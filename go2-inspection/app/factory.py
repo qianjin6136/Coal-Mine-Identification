@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from .detectors.noop import NoopDetector
-from .detectors.replay import JsonReplayDetector
 from .errors import ConfigurationError
 from .inference import (
     detector_runtime_mode,
@@ -49,12 +48,6 @@ def build_service(settings_path: str | None = None) -> InspectionService:
     def build_detector(mode: str, confidence: float):
         if mode == "noop":
             return NoopDetector()
-        if mode == "json_replay":
-            return JsonReplayDetector()
-        if mode == "field_cv":
-            from .detectors.field_cv_backend import FieldCvDetector
-
-            return FieldCvDetector(confidence=confidence)
         if mode != "gpu":
             raise ConfigurationError(f"unsupported inference mode: {mode}")
 
@@ -148,6 +141,8 @@ def build_service(settings_path: str | None = None) -> InspectionService:
         runtime_settings=runtime_settings,
         apply_runtime_settings=apply_runtime,
         inference_status_provider=inference_status,
+        report_team_name=settings.report_team_name,
+        report_track_name=settings.report_track_name,
     )
     service.attach_offline_batches(
         OfflineBatchManager(settings.dataset_inbox_path, repository, service)

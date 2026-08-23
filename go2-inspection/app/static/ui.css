@@ -52,7 +52,7 @@ select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
 }
 
 .brand-lockup, .topbar-actions, .panel-heading, .records-heading,
-.records-tools, .panel-actions, .progress-copy, .metadata-row,
+.records-tools, .panel-actions, .progress-copy,
 .module-row, .detail-status-line, .detail-actions {
   display: flex;
   align-items: center;
@@ -214,19 +214,13 @@ main {
 
 .workspace-grid {
   display: grid;
-  grid-template-columns: minmax(620px, 1.45fr) minmax(380px, 0.75fr);
-  grid-template-areas: "settings upload";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "settings";
   align-items: stretch;
   gap: 20px;
 }
 .settings-panel {
   grid-area: settings;
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-}
-.upload-panel {
-  grid-area: upload;
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -266,100 +260,6 @@ main {
 .save-state.dirty { color: var(--amber); background: var(--amber-soft); border-color: #ebc98c; }
 .save-state.saved { color: var(--green); background: var(--green-soft); border-color: #acd9c5; }
 
-.drop-zone {
-  min-height: 132px;
-  display: grid;
-  place-items: center;
-  align-content: center;
-  gap: 5px;
-  padding: 18px 24px;
-  border: 1px dashed #8fa6bb;
-  background: #f8fbfd;
-  color: var(--muted);
-  text-align: center;
-  cursor: pointer;
-  transition: border-color 150ms ease, background 150ms ease;
-}
-.drop-zone:hover, .drop-zone.dragging {
-  border-color: var(--cyan);
-  background: #eff9fa;
-}
-.drop-zone strong { color: var(--navy); font-size: 16px; }
-.drop-zone small { margin-top: 2px; }
-.drop-icon {
-  width: 32px;
-  height: 32px;
-  display: grid;
-  place-items: center;
-  border: 1px solid #94cbd1;
-  border-radius: 50%;
-  color: var(--cyan);
-  font-size: 20px;
-}
-
-.image-list {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 12px;
-}
-.image-item {
-  min-width: 0;
-  border: 1px solid var(--line);
-  background: #fbfcfd;
-}
-.image-thumb {
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  display: block;
-  object-fit: cover;
-  background: #e8edf2;
-}
-.image-info { padding: 8px; }
-.image-info strong {
-  display: block;
-  overflow: hidden;
-  color: #30445a;
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.image-info span { color: var(--muted); font-size: 10px; }
-.image-buttons {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  border-top: 1px solid var(--line);
-}
-.image-buttons button {
-  min-height: 30px;
-  border: 0;
-  border-right: 1px solid var(--line);
-  background: white;
-  color: var(--muted);
-  cursor: pointer;
-}
-.image-buttons button:last-child { border-right: 0; color: var(--red); }
-.image-buttons button:disabled { opacity: 0.35; cursor: default; }
-
-.metadata-row {
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  background: #fbfcfd;
-}
-.metadata-row > div { min-width: 0; }
-.metadata-row strong { display: block; font-size: 13px; }
-.metadata-row span {
-  display: block;
-  overflow: hidden;
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .metadata-details {
   border: 1px solid var(--line);
   border-top: 0;
@@ -633,7 +533,6 @@ main {
 .switch input:checked + span { background: var(--blue); }
 .switch input:checked + span::after { transform: translateX(16px); }
 .settings-actions { margin-top: auto; padding-top: 16px; }
-.upload-panel .panel-actions { margin-top: auto; padding-top: 18px; }
 
 .stats-grid {
   display: grid;
@@ -1004,11 +903,8 @@ tbody tr:hover { background: #f6fafc; }
 @media (max-width: 1080px) {
   .workspace-grid {
     grid-template-columns: 1fr;
-    grid-template-areas:
-      "upload"
-      "settings";
+    grid-template-areas: "settings";
   }
-  .image-list { grid-template-columns: repeat(5, minmax(90px, 1fr)); }
   .records-heading { align-items: flex-start; flex-direction: column; }
   .records-tools { justify-content: flex-start; }
 }
@@ -1024,7 +920,6 @@ tbody tr:hover { background: #f6fafc; }
   .inference-mode-panel { align-items: stretch; flex-direction: column; }
   .mode-selector { width: 100%; }
   .settings-content-grid { grid-template-columns: 1fr; }
-  .image-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats-grid { grid-template-columns: repeat(2, 1fr); }
   .records-tools { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
   .records-tools label, .records-tools input, .records-tools select,

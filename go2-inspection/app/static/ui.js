@@ -51,7 +51,6 @@ const REASON_LABELS = {
   station_number_template_confirmed: "编号模板匹配已确认",
   station_image_classifier_not_trained: "工位编号识别模型尚未训练",
   station_id_is_not_numeric: "任务工位不是数字编号",
-  station_number_outside_1_to_10: "工位编号不在 1–16 允许范围内",
   station_number_outside_allowed_range: "工位编号不在当前模型支持范围内",
   station_marker_not_detected: "YOLO 未检测到编号牌，未执行编号读取",
   station_number_unreadable_for_cloth_rule: "编号不可读，无法应用布条编号规则",
@@ -63,18 +62,7 @@ const REASON_LABELS = {
   disabled_by_configuration: "已在配置中停用",
 };
 
-const RETIRED_OBJECT_TYPES = new Set(["tool", "safety_sign", "coal_pile"]);
-const RETIRED_MODULE_IDS = new Set(["coal_presence", "foreign_object", "digital_meter"]);
-
 const state = {
-  files: [],
-  metadata: null,
-  metadataName: null,
-  limits: {
-    max_images: 5,
-    max_image_bytes: 20 * 1024 * 1024,
-    accepted_image_types: ["image/jpeg", "image/png", "image/bmp"],
-  },
   runtime: null,
   offlineBatches: [],
   inboxPath: "dataset_inbox",
@@ -88,9 +76,7 @@ const state = {
   selectedCaptureId: null,
   selectedCapture: null,
   correctedObjects: [],
-  uploading: false,
   switchingMode: false,
-  retryJob: null,
   pollTimer: null,
   searchTimer: null,
 };
@@ -303,10 +289,16 @@ function offlineBatchCard(batch) {
   if (batch.report_available) {
     const report = document.createElement("a");
     report.className = "button button-quiet compact";
-    report.href = `/api/v1/offline-batches/${encodeURIComponent(batch.batch_id)}/report.docx`;
+    report.href = `/api/v1/offline-batches/${encodeURIComponent(batch.batch_id)}/report.html`;
     report.download = "";
-    report.textContent = "下载Word报告";
+    report.textContent = "下载 HTML 报告";
     actions.appendChild(report);
+    const gasLog = document.createElement("a");
+    gasLog.className = "button button-quiet compact";
+    gasLog.href = `/api/v1/offline-batches/${encodeURIComponent(batch.batch_id)}/gas-log.csv`;
+    gasLog.download = "";
+    gasLog.textContent = "下载气体日志";
+    actions.appendChild(gasLog);
   }
   const acting = state.batchActions.has(batch.batch_id);
   if (batch.status === "discovered") {
@@ -572,291 +564,8 @@ function showBatchResults(batchId) {
   byId("batch-filter").scrollIntoView({behavior: "smooth", block: "center"});
 }
 
-function randomCaptureId() {
-  const timestamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
-  const suffix = globalThis.crypto && crypto.randomUUID
-    ? crypto.randomUUID().replace(/-/g, "").slice(0, 8)
-    : Math.random().toString(16).slice(2, 10);
-  return `manual_${timestamp}_${suffix}`;
-}
-
-function isSupportedImage(file) {
-  const extension = file.name.split(".").pop().toLowerCase();
-  return state.limits.accepted_image_types.includes(file.type)
-    || ["jpg", "jpeg", "png", "bmp"].includes(extension);
-}
-
-function addImages(fileList) {
-  const additions = Array.from(fileList).filter((file) => {
-    if (!isSupportedImage(file)) {
-      showToast(`${file.name} 不是支持的图片格式`, true);
-      return false;
-    }
-    if (file.size > state.limits.max_image_bytes) {
-      showToast(`${file.name} 超过单张大小限制`, true);
-      return false;
-    }
-    return true;
-  });
-  const available = state.limits.max_images - state.files.length;
-  if (additions.length > available) {
-    showToast(`一次最多上传 ${state.limits.max_images} 张图片`, true);
-  }
-  for (const file of additions.slice(0, available)) {
-    state.files.push({file, url: URL.createObjectURL(file)});
-  }
-  state.retryJob = null;
-  renderImages();
-  renderMetadataPreview();
-}
-
-function renderImages() {
-  const list = byId("image-list");
-  list.replaceChildren();
-  state.files.forEach((entry, index) => {
-    const item = document.createElement("article");
-    item.className = "image-item";
-
-    const image = document.createElement("img");
-    image.className = "image-thumb";
-    image.src = entry.url;
-    image.alt = `第 ${index + 1} 张：${entry.file.name}`;
-
-    const info = document.createElement("div");
-    info.className = "image-info";
-    const name = document.createElement("strong");
-    name.title = entry.file.name;
-    name.textContent = entry.file.name;
-    const size = document.createElement("span");
-    size.textContent = `${index + 1} / ${state.files.length} · ${formatBytes(entry.file.size)}`;
-    info.append(name, size);
-
-    const buttons = document.createElement("div");
-    buttons.className = "image-buttons";
-    const previous = document.createElement("button");
-    previous.type = "button";
-    previous.textContent = "←";
-    previous.title = "向前移动";
-    previous.disabled = index === 0;
-    previous.addEventListener("click", () => moveImage(index, -1));
-    const next = document.createElement("button");
-    next.type = "button";
-    next.textContent = "→";
-    next.title = "向后移动";
-    next.disabled = index === state.files.length - 1;
-    next.addEventListener("click", () => moveImage(index, 1));
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.textContent = "移除";
-    remove.addEventListener("click", () => removeImage(index));
-    buttons.append(previous, next, remove);
-    item.append(image, info, buttons);
-    list.appendChild(item);
-  });
-  byId("file-count").textContent = `${state.files.length} / ${state.limits.max_images}`;
-  byId("start-upload").disabled = state.files.length === 0 || state.uploading;
-}
-
-function moveImage(index, delta) {
-  const target = index + delta;
-  if (target < 0 || target >= state.files.length) return;
-  [state.files[index], state.files[target]] = [state.files[target], state.files[index]];
-  state.retryJob = null;
-  renderImages();
-  renderMetadataPreview();
-}
-
-function removeImage(index) {
-  URL.revokeObjectURL(state.files[index].url);
-  state.files.splice(index, 1);
-  state.retryJob = null;
-  renderImages();
-  renderMetadataPreview();
-}
-
-function clearUpload() {
-  state.files.forEach((entry) => URL.revokeObjectURL(entry.url));
-  state.files = [];
-  state.metadata = null;
-  state.metadataName = null;
-  state.retryJob = null;
-  byId("metadata-input").value = "";
-  byId("image-input").value = "";
-  byId("retry-upload").hidden = true;
-  byId("upload-progress-wrap").hidden = true;
-  renderImages();
-  renderMetadataPreview();
-}
-
-async function loadMetadataFile(file) {
-  try {
-    const parsed = JSON.parse(await file.text());
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("metadata.json 顶层必须是对象");
-    }
-    state.metadata = parsed;
-    state.metadataName = file.name;
-    state.retryJob = null;
-    renderMetadataPreview();
-  } catch (error) {
-    byId("metadata-input").value = "";
-    showToast(error.message, true);
-  }
-}
-
-function buildUniqueNames(files) {
-  const used = new Set();
-  return files.map((entry, index) => {
-    const original = entry.file.name || `frame_${String(index + 1).padStart(2, "0")}.jpg`;
-    let candidate = original;
-    let counter = 2;
-    while (used.has(candidate)) {
-      candidate = `${String(index + 1).padStart(2, "0")}_${counter}_${original}`;
-      counter += 1;
-    }
-    used.add(candidate);
-    return candidate;
-  });
-}
-
-function preparedJob() {
-  if (state.files.length < 1 || state.files.length > state.limits.max_images) {
-    throw new Error(`请选择 1–${state.limits.max_images} 张图片`);
-  }
-  let entries = [...state.files];
-  let metadata;
-  let uploadNames;
-  if (state.metadata) {
-    metadata = structuredClone(state.metadata);
-    if (!Array.isArray(metadata.images) || metadata.images.length !== entries.length) {
-      throw new Error("metadata.json 中的 images 数量必须与所选图片一致");
-    }
-    const remaining = [...entries];
-    const ordered = [];
-    for (const declared of metadata.images) {
-      const baseName = String(declared).replaceAll("\\", "/").split("/").pop();
-      const position = remaining.findIndex((entry) => entry.file.name === baseName);
-      if (position < 0) {
-        throw new Error(`未找到 metadata.json 声明的图片：${baseName}`);
-      }
-      ordered.push(remaining.splice(position, 1)[0]);
-    }
-    entries = ordered;
-    uploadNames = metadata.images.map((name) => String(name).replaceAll("\\", "/").split("/").pop());
-  } else {
-    uploadNames = buildUniqueNames(entries);
-    metadata = {
-      capture_id: randomCaptureId(),
-      capture_time: new Date().toISOString(),
-      station_id: "manual",
-      robot_pose: {frame: "map", x_m: null, y_m: null, yaw_deg: null},
-      camera_id: "browser_upload",
-      images: uploadNames,
-      batch_id: null,
-    };
-  }
-  return {entries, metadata, uploadNames};
-}
-
-function renderMetadataPreview() {
-  const status = byId("metadata-status");
-  const preview = byId("metadata-preview");
-  if (state.metadata) {
-    status.textContent = `${state.metadataName} · 只读`;
-    preview.textContent = JSON.stringify(state.metadata, null, 2);
-    return;
-  }
-  status.textContent = "未选择，将自动生成基础记录";
-  const names = buildUniqueNames(state.files);
-  preview.textContent = JSON.stringify({
-    capture_id: "上传时自动生成",
-    capture_time: "上传时自动生成",
-    station_id: "manual",
-    robot_pose: {frame: "map", x_m: null, y_m: null, yaw_deg: null},
-    camera_id: "browser_upload",
-    images: names,
-    batch_id: null,
-  }, null, 2);
-}
-
-function setUploadState(stage, percent) {
-  byId("upload-progress-wrap").hidden = false;
-  byId("upload-stage").textContent = stage;
-  byId("upload-percent").textContent = `${Math.round(percent)}%`;
-  byId("upload-progress").style.width = `${Math.max(0, Math.min(100, percent))}%`;
-}
-
-function uploadJob(job, isRetry = false) {
-  state.uploading = true;
-  state.retryJob = null;
-  byId("retry-upload").hidden = true;
-  renderImages();
-  setUploadState(isRetry ? "正在重试上传" : "正在传输图片", 0);
-
-  const formData = new FormData();
-  formData.append("metadata", JSON.stringify(job.metadata));
-  job.entries.forEach((entry, index) => {
-    formData.append("images", entry.file, job.uploadNames[index]);
-  });
-
-  const xhr = new XMLHttpRequest();
-  xhr.open("POST", "/api/v1/captures");
-  xhr.responseType = "json";
-  xhr.upload.addEventListener("progress", (event) => {
-    if (event.lengthComputable) {
-      setUploadState("正在传输图片", event.loaded / event.total * 90);
-    }
-  });
-  xhr.upload.addEventListener("load", () => {
-    setUploadState("图片已接收，正在识别", 92);
-  });
-  xhr.addEventListener("load", async () => {
-    state.uploading = false;
-    if (xhr.status >= 200 && xhr.status < 300) {
-      setUploadState("识别完成", 100);
-      showToast(`任务 ${job.metadata.capture_id} 已完成`);
-      clearUpload();
-      await loadMonitoring();
-      await openDetail(job.metadata.capture_id);
-      return;
-    }
-    setUploadState("上传或识别失败", 100);
-    const detail = xhr.response && xhr.response.detail
-      ? xhr.response.detail
-      : `请求失败（HTTP ${xhr.status}）`;
-    showToast(detail, true);
-    renderImages();
-    await loadMonitoring();
-  });
-  xhr.addEventListener("error", () => {
-    state.uploading = false;
-    state.retryJob = job;
-    byId("retry-upload").hidden = false;
-    setUploadState("网络中断，文件仍保留在当前页面", 0);
-    renderImages();
-    showToast("未连接到上位机，可以重试上传", true);
-  });
-  xhr.addEventListener("abort", () => {
-    state.uploading = false;
-    state.retryJob = job;
-    byId("retry-upload").hidden = false;
-    renderImages();
-  });
-  xhr.send(formData);
-}
-
-function startUpload() {
-  try {
-    uploadJob(preparedJob());
-  } catch (error) {
-    showToast(error.message, true);
-  }
-}
-
 function renderRuntimeSettings(payload) {
   state.runtime = payload;
-  state.limits = payload.limits;
-  byId("max-file-size").textContent = formatBytes(payload.limits.max_image_bytes);
   const current = payload.current;
   renderInferenceMode(payload);
   setRangeValue("detector-confidence", current.detector.confidence);
@@ -870,7 +579,6 @@ function renderRuntimeSettings(payload) {
   });
   renderModules(current, payload.module_status);
   markSettingsSaved();
-  renderImages();
 }
 
 function renderInferenceMode(payload) {
@@ -894,8 +602,6 @@ function renderInferenceMode(payload) {
     status.textContent = "正在切换推理模式，请稍候…";
   } else if (activeMode === "gpu") {
     status.textContent = `GPU 模型识别已启用 · ${gpu.device_name || "CUDA 设备 0"}`;
-  } else if (activeMode === "json_replay") {
-    status.textContent = "当前为 JSON 回放模式，可切换到 NOOP 或 GPU";
   } else if (gpu.available) {
     status.textContent = `当前仅记录 · GPU 已就绪：${gpu.device_name || "CUDA 设备 0"}`;
   } else {
@@ -1034,8 +740,8 @@ function parseStationNumberList(rawValue, label) {
   const values = text.split(/[,，\s]+/).filter(Boolean).map((token) => {
     if (!/^\d+$/.test(token)) throw new Error(`${label}编号“${token}”不是有效数字`);
     const value = Number(token);
-    if (!Number.isInteger(value) || value < 1 || value > 16) {
-      throw new Error(`${label}编号必须在 1–16 之间`);
+    if (!Number.isInteger(value) || value < 1 || value > 20) {
+      throw new Error(`${label}编号必须在 1–20 之间`);
     }
     return value;
   });
@@ -1415,8 +1121,7 @@ async function openDetail(captureId) {
     if (state.selectedCaptureId !== captureId) return;
     state.selectedCapture = capture;
     state.correctedObjects = structuredClone(
-      ((capture.result && capture.result.objects) || [])
-        .filter((item) => !RETIRED_OBJECT_TYPES.has(String(item.type || "")))
+      (capture.result && capture.result.objects) || []
     );
     renderDetail();
   } catch (error) {
@@ -1581,7 +1286,7 @@ function buildMetadataSection(capture) {
   [
     ["抓拍时间", formatDate(capture.capture_time)],
     ["接收时间", formatDate(capture.received_at)],
-    ["离线批次", capture.source_batch_id || "手工上传 / 在线任务"],
+    ["离线批次", capture.source_batch_id || "未关联批次"],
     ["工位", capture.station_id || "—"],
     ["相机", capture.camera_id],
     ["坐标系", capture.robot_pose.frame || "—"],
@@ -1633,7 +1338,6 @@ function buildModuleSection(capture) {
     return section;
   }
   Object.entries(modules).forEach(([moduleId, result]) => {
-    if (RETIRED_MODULE_IDS.has(moduleId)) return;
     const card = document.createElement("article");
     card.className = "module-result";
     const title = document.createElement("strong");
@@ -1683,18 +1387,18 @@ function buildStationOverrideSection(capture) {
       ? `，置信度 ${(modelConfidence * 100).toFixed(1)}%` : ""}；原始证据图见上方任务图片。`;
   const current = document.createElement("p");
   current.textContent = station.number == null
-    ? "模型未获得可信编号，请人工输入 1–16。"
+    ? "模型未获得可信编号，请人工输入 1–20。"
     : `当前有效编号：${station.number} 号${station.source === "manual" ? "（人工）" : "（模型）"}`;
   const form = document.createElement("div");
   form.className = "form-grid";
   form.append(
-    formField("编号 1–16", "station-number-override", "number", false),
+    formField("编号 1–20", "station-number-override", "number", false),
     formField("操作人", "station-operator", "text", true),
     formField("确认原因", "station-reason", "text", false),
   );
   const number = form.querySelector("#station-number-override");
   number.min = "1";
-  number.max = "16";
+  number.max = "20";
   number.step = "1";
   if (station.number != null) number.value = station.number;
   const actions = document.createElement("div");
@@ -1710,8 +1414,8 @@ function buildStationOverrideSection(capture) {
   save.textContent = "保存人工编号";
   save.addEventListener("click", () => {
     const value = Number(byId("station-number-override").value);
-    if (!Number.isInteger(value) || value < 1 || value > 16) {
-      showToast("编号必须是 1–16 的整数", true);
+    if (!Number.isInteger(value) || value < 1 || value > 20) {
+      showToast("编号必须是 1–20 的整数", true);
       return;
     }
     saveStationOverride(value);
@@ -2056,37 +1760,6 @@ function detailSection(titleText) {
 
 function bindEvents() {
   byId("refresh-batches").addEventListener("click", loadOfflineBatches);
-  const dropZone = byId("drop-zone");
-  dropZone.addEventListener("click", () => byId("image-input").click());
-  dropZone.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") byId("image-input").click();
-  });
-  ["dragenter", "dragover"].forEach((name) => dropZone.addEventListener(name, (event) => {
-    event.preventDefault();
-    dropZone.classList.add("dragging");
-  }));
-  ["dragleave", "drop"].forEach((name) => dropZone.addEventListener(name, (event) => {
-    event.preventDefault();
-    dropZone.classList.remove("dragging");
-  }));
-  dropZone.addEventListener("drop", (event) => {
-    const files = Array.from(event.dataTransfer.files);
-    const metadata = files.find((file) => file.name.toLowerCase().endsWith(".json"));
-    if (metadata) loadMetadataFile(metadata);
-    addImages(files.filter((file) => file !== metadata));
-  });
-  byId("image-input").addEventListener("change", (event) => {
-    addImages(event.target.files);
-    event.target.value = "";
-  });
-  byId("metadata-input").addEventListener("change", (event) => {
-    if (event.target.files[0]) loadMetadataFile(event.target.files[0]);
-  });
-  byId("clear-upload").addEventListener("click", clearUpload);
-  byId("start-upload").addEventListener("click", startUpload);
-  byId("retry-upload").addEventListener("click", () => {
-    if (state.retryJob) uploadJob(state.retryJob, true);
-  });
 
   ["detector-confidence", "fusion-iou"].forEach((id) => {
     byId(id).addEventListener("input", () => {
@@ -2166,11 +1839,9 @@ function bindEvents() {
 
 async function initialize() {
   bindEvents();
-  renderImages();
-  renderMetadataPreview();
   await Promise.all([loadRuntimeSettings(), loadMonitoring()]);
   state.pollTimer = window.setInterval(() => {
-    if (!document.hidden && byId("auto-refresh").checked && !state.uploading) {
+    if (!document.hidden && byId("auto-refresh").checked) {
       loadMonitoring();
     }
   }, 3000);

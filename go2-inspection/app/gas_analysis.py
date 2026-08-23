@@ -36,7 +36,6 @@ _ABNORMAL_STATUSES = {
 }
 _NORMAL_CHANNEL_STATUSES = {
     "",
-    "none",  # 兼容旧版中文 CSV 导入时把空状态持久化为字符串 "None"
     "正常",
     "normal",
     "ok",
@@ -68,16 +67,11 @@ def normalize_overall_gas_status(value: Any) -> str:
 
 
 def overall_gas_status(sample: Mapping[str, Any]) -> str | None:
-    """读取新字段，并兼容升级前已归档在 raw_gas_row 中的末列状态。"""
+    """读取当前结构化整行状态字段。"""
 
     direct = sample.get("gas_overall_status")
     if direct not in (None, ""):
         return normalize_overall_gas_status(direct)
-    raw = sample.get("raw_gas_row")
-    if isinstance(raw, Mapping) and raw:
-        last_name = str(next(reversed(raw.keys()))).strip().lower()
-        if last_name in {"状态", "status", "result", "结果"}:
-            return normalize_overall_gas_status(next(reversed(raw.values())))
     return None
 
 
@@ -97,7 +91,7 @@ def classify_gas_channel(
     if channel_status in _ABNORMAL_STATUSES:
         return "abnormal"
 
-    # 旧格式可能只提供整行“异常”，无法定位具体通道。为保持兼容，仍按四通道异常处理。
+    # 当前中文七列只提供整行状态，明确异常时四个通道均标记异常。
     if overall_gas_status(sample) == "abnormal":
         return "abnormal"
 
