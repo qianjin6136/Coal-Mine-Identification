@@ -3,20 +3,5 @@
   "2": {"location_name": "02号区段"},
   "3": {"location_name": "03号区段"},
   "4": {"location_name": "04号区段"},
-  "5": {"location_name": "05号区段"},
-  "6": {"location_name": "06号区段"},
-  "7": {"location_name": "07号区段"},
-  "8": {"location_name": "08号区段"},
-  "9": {"location_name": "09号区段"},
-  "10": {"location_name": "10号区段"},
-  "11": {"location_name": "11号区段"},
-  "12": {"location_name": "12号区段"},
-  "13": {"location_name": "13号区段"},
-  "14": {"location_name": "14号区段"},
-  "15": {"location_name": "15号区段"},
-  "16": {"location_name": "16号区段"},
-  "17": {"location_name": "17号区段"},
-  "18": {"location_name": "18号区段"},
-  "19": {"location_name": "19号区段"},
-  "20": {"location_name": "20号区段"}
+  "5": {"location_name": "05号区段"}
 }

@@ -45,14 +45,6 @@ def main() -> None:
 
     from PIL import Image
 
-    selections = {
-        module_id: next(
-            path
-            for path in sorted(directory.iterdir())
-            if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES
-        )
-        for module_id, directory in MODULE_SAMPLES.items()
-    }
     class_config = json.loads(
         (PROJECT_ROOT / "configs" / "classes.json").read_text(encoding="utf-8")
     )
@@ -83,18 +75,27 @@ def main() -> None:
         "device": args.device,
         "samples": [],
     }
-    for module_id, source in selections.items():
-        metadata = CaptureMetadata.from_mapping(
-            {
-                "capture_id": f"validation-{module_id}",
-                "capture_time": "2026-08-10T18:00:00+08:00",
-                "station_id": "manual",
-                "camera_id": "validation",
-                "robot_pose": {},
-                "images": [source.name],
-            }
+    for module_id, directory in MODULE_SAMPLES.items():
+        sources = sorted(
+            path for path in directory.iterdir()
+            if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES
         )
-        result = pipeline.process(metadata, [source])
+        for index, source in enumerate(sources):
+            metadata = CaptureMetadata.from_mapping(
+                {
+                    "capture_id": f"validation-{module_id}-{index}",
+                    "capture_time": "2026-08-10T18:00:00+08:00",
+                    "station_id": "manual",
+                    "camera_id": "validation",
+                    "robot_pose": {},
+                    "images": [source.name],
+                }
+            )
+            result = pipeline.process(metadata, [source])
+            if module_id != "belt_number" or result.modules["visual_sequence"].get("next_phase") == "facility":
+                break
+        else:
+            raise RuntimeError(f"{directory} 无可用验证样本或未确认编号牌 5")
         evidence = args.output / f"{module_id}.jpg"
         with Image.open(str(result.annotated_image)) as annotated:
             annotated.convert("RGB").save(evidence, quality=90)
@@ -105,7 +106,6 @@ def main() -> None:
                 "evidence": str(evidence.resolve()),
                 "objects": result.objects,
                 "modules": result.modules,
-                "runtime_foreign_object_filtered": True,
             }
         )
     report_path = args.output / "validation.json"

@@ -40,6 +40,20 @@ class InspectionPipeline:
 
         self._visual_sequence_states.pop(str(batch_id), None)
 
+    def observe_station_number(self, metadata: CaptureMetadata, station: object) -> bool:
+        """处理实时或已保存的编号结果，使续跑沿用同一切换条件。"""
+
+        if (
+            not isinstance(station, dict)
+            or station.get("status") != "confirmed"
+            or station.get("number") != 5
+        ):
+            return False
+        sequence = self._visual_sequence_for(metadata)
+        state = self._visual_sequence_states[sequence["key"]]
+        state.update(phase="facility", switch_reason="confirmed_station_5")
+        return True
+
     def process(
         self, metadata: CaptureMetadata, image_paths: Sequence[Path]
     ) -> InspectionResult:
@@ -50,8 +64,14 @@ class InspectionPipeline:
         allowed_types = (
             {"station_marker"}
             if phase == "station_number"
-            else {"digital_meter", "indicator_red", "indicator_green", "analog_meter"}
+            else {"digital_meter", "analog_meter"}
         )
+        if self.module_registry is not None:
+            for module in self.module_registry.modules:
+                if not module.config.get("enabled", True):
+                    allowed_types.discard(
+                        "station_marker" if module.module_id == "station_number" else module.module_id
+                    )
         frame_detections: list[list[Detection]] = []
         warnings: list[str] = []
         for frame_index, image_path in enumerate(image_paths):
@@ -77,14 +97,7 @@ class InspectionPipeline:
             frame_detections.append(detections)
 
         # 短连拍中同一目标常被重复检出，先融合再对外输出可减少重复告警。
-        fused = [
-            detection
-            for detection in fuse_detections(frame_detections, self.fusion_iou)
-            if detection.type != "coal_pile"
-            and detection.class_id != "coal_pile"
-            and detection.type != "foreign_object"
-            and detection.class_id != "foreign_object"
-        ]
+        fused = fuse_detections(frame_detections, self.fusion_iou)
         location_text = self._location_text(metadata.station_id)
         objects = [detection.to_dict(location_text) for detection in fused]
         if not self.detector.configured:
@@ -98,9 +111,9 @@ class InspectionPipeline:
                 objects,
                 detector_configured=self.detector.configured,
                 enabled_module_ids=(
-                    {"station_number", "coal_rule", "cloth_rule"}
+                    {"station_number"}
                     if phase == "station_number"
-                    else {"indicator_lights", "analog_meter"}
+                    else {"digital_meter", "analog_meter"}
                 ),
             )
             if self.module_registry is not None
@@ -108,19 +121,9 @@ class InspectionPipeline:
         )
         sequence_result = dict(sequence)
         station_result = modules.get("station_number")
-        if (
-            phase == "station_number"
-            and isinstance(station_result, dict)
-            and station_result.get("status") == "confirmed"
-            and station_result.get("number") == 1
-            and float(station_result.get("confidence") or 0.0)
-            >= self._station_one_confidence()
-        ):
-            state = self._visual_sequence_states[str(sequence["key"])]
-            state["phase"] = "facility"
-            state["switch_reason"] = "high_confidence_station_1"
+        if phase == "station_number" and self.observe_station_number(metadata, station_result):
             sequence_result["next_phase"] = "facility"
-            sequence_result["switch_reason"] = "high_confidence_station_1"
+            sequence_result["switch_reason"] = "confirmed_station_5"
         modules["visual_sequence"] = sequence_result
         objects = merge_module_detections(objects, modules)
 
@@ -163,30 +166,13 @@ class InspectionPipeline:
             0.0,
             (captured_at - state["started_at"]).total_seconds(),
         )
-        if (
-            state["phase"] == "station_number"
-            and elapsed >= self._station_timeout_seconds()
-        ):
-            state["phase"] = "facility"
-            state["switch_reason"] = "station_timeout_60s"
         return {
             "key": key,
             "phase": state["phase"],
             "elapsed_seconds": round(elapsed, 3),
-            "station_timeout_seconds": self._station_timeout_seconds(),
-            "station_one_confidence": self._station_one_confidence(),
+            "switch_number": 5,
             "switch_reason": state.get("switch_reason"),
         }
-
-    def _station_timeout_seconds(self) -> float:
-        return float(
-            getattr(self.module_registry, "station_timeout_seconds", 60.0)
-        )
-
-    def _station_one_confidence(self) -> float:
-        return float(
-            getattr(self.module_registry, "station_one_confidence", 0.46)
-        )
 
     def _location_text(self, station_id: str) -> str:
         station = self.stations.get(station_id, {})
@@ -209,17 +195,6 @@ def merge_module_detections(
             if isinstance(item, dict):
                 merged.append(item)
 
-    indicators = modules.get("indicator_lights") if isinstance(modules, dict) else None
-    if isinstance(indicators, dict) and indicators.get("status") == "confirmed":
-        for color in ("red", "green"):
-            color_result = indicators.get(color)
-            object_type = f"indicator_{color}"
-            if (
-                object_type not in existing_types
-                and isinstance(color_result, dict)
-                and color_result.get("on") is True
-            ):
-                _extend(color_result.get("detections"))
     analog = modules.get("analog_meter") if isinstance(modules, dict) else None
     if isinstance(analog, dict) and analog.get("status") == "confirmed":
         # Prefer module meters when detector did not already emit analog boxes.

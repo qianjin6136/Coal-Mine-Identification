@@ -54,14 +54,8 @@ def main() -> None:
     add(
         "pump_analog_meters",
         "warning",
-        "3 个水泵硐室仪表的现场样本、读数真值与刻度标定尚未提供",
+        "3 个指针表的现场样本、读数真值与刻度标定尚未提供",
     )
-    add(
-        "pending_field_samples",
-        "warning",
-        "仍需红绿灯和损坏托辊现场样本",
-    )
-
     add(
         "opencv",
         "ok" if importlib.util.find_spec("cv2") else "blocker",

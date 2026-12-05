@@ -1,4 +1,4 @@
-"""蓝底白字工位编号牌的监督模板分类器。"""
+"""蓝底白字编号牌的监督模板分类器。"""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ class StationNumberRecognition:
 
 
 class StationNumberTemplateModel:
-    """保存 1～20 号白色字形模板，并使用带平移容差的 Dice 距离分类。"""
+    """保存 1～5 号白色字形模板，并使用带平移容差的 Dice 距离分类。"""
 
     def __init__(
         self,

@@ -47,7 +47,7 @@
           <div class="batch-empty">正在扫描离线数据…</div>
         </div>
         <p class="sensor-module-note">
-          气体与热像继续独立校验、归档并写入报告；三个视觉识别模块负责编号、变电硐室和水泵硐室证据。
+          气体与热像继续独立校验、归档并写入报告；可见光识别项目为编号牌、LED数字表和指针表。
         </p>
       </section>
 
@@ -57,7 +57,6 @@
             <div>
               <p class="section-kicker">02 · 识别参数</p>
               <h2>当前运行参数</h2>
-              <p>编号规则用于新任务；仪表读数用于之后生成的所有报告。</p>
             </div>
             <span id="settings-state" class="save-state">读取中</span>
           </div>
@@ -99,46 +98,6 @@
                 <output id="fusion-iou-output">0.45</output>
                 <input id="fusion-iou" type="range" min="0" max="1" step="0.01" value="0.45">
               </label>
-              <label class="setting-control" for="coal-stations">
-                <span>
-                  <strong>煤堆编号</strong>
-                  <small>现场编号列表规则，不是图像内容识别；可用逗号或空格分隔</small>
-                </span>
-                <input id="coal-stations" type="text" inputmode="numeric" autocomplete="off"
-                       placeholder="例如：2, 11, 16">
-              </label>
-              <label class="setting-control" for="cloth-stations">
-                <span>
-                  <strong>布条编号</strong>
-                  <small>现场编号列表规则，不是图像内容识别；可用逗号或空格分隔</small>
-                </span>
-                <input id="cloth-stations" type="text" inputmode="numeric" autocomplete="off"
-                       placeholder="例如：5, 8, 13">
-              </label>
-              <div class="settings-subheading">
-                <strong>报告仪表读数</strong>
-                <small>保存后作为所有报告的当前读数</small>
-              </div>
-              <label class="setting-control" for="report-digital-reading">
-                <span><strong>数字表读数</strong></span>
-                <input id="report-digital-reading" type="text" maxlength="64"
-                       autocomplete="off" placeholder="例如：1342 V">
-              </label>
-              <label class="setting-control" for="report-analog-1">
-                <span><strong>指针表 1</strong></span>
-                <input id="report-analog-1" type="text" maxlength="64"
-                       autocomplete="off" placeholder="例如：0.25 MPa">
-              </label>
-              <label class="setting-control" for="report-analog-2">
-                <span><strong>指针表 2</strong></span>
-                <input id="report-analog-2" type="text" maxlength="64"
-                       autocomplete="off" placeholder="例如：0.30 MPa">
-              </label>
-              <label class="setting-control" for="report-analog-3">
-                <span><strong>指针表 3</strong></span>
-                <input id="report-analog-3" type="text" maxlength="64"
-                       autocomplete="off" placeholder="例如：0.28 MPa">
-              </label>
             </div>
 
             <div class="modules-column">
@@ -148,7 +107,7 @@
               </div>
               <div id="module-list" class="module-list"></div>
               <p class="visual-sequence-note">
-                运行顺序：编号优先；60 秒未识别到编号，或高置信度识别到数字 1 后，自动切换至变电硐室和水泵硐室检测。
+                确认编号牌 5 后，从下一次抓拍开始识别 LED数字表和指针表。
               </p>
             </div>
           </div>

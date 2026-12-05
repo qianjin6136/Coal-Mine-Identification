@@ -39,7 +39,7 @@ def build_service(settings_path: str | None = None) -> InspectionService:
         ),
     )
     runtime_snapshot = runtime_settings.snapshot()
-    # 独立模块注册表负责决定哪些任务启用；当前指针表模块禁用，不加载或执行旧处理器。
+    # 独立模块注册表负责决定哪些任务启用；仪表模块定位表框，读数由批次复核录入。
     module_registry = build_module_registry_from_config(
         merge_module_runtime_settings(base_module_config, runtime_snapshot),
         settings.project_root,

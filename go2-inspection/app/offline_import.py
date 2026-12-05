@@ -21,7 +21,7 @@ from .domain import CaptureMetadata, RobotPose
 from .errors import CaptureNotFoundError, ValidationError
 from .gas_analysis import analyze_gas_samples, normalize_overall_gas_status
 from .storage import CaptureRepository, validate_image_bytes
-from .thermal_analysis import THERMAL_STATS_METADATA_KEY, parse_thermal_stats
+from .thermal_analysis import THERMAL_STATS_METADATA_KEY, analyze_thermal_samples, parse_thermal_stats
 
 if TYPE_CHECKING:
     from .service import InspectionService
@@ -161,7 +161,7 @@ class OfflineBatchManager:
             missing["source_available"] = False
             result.append(missing)
         result.sort(key=lambda item: str(item["batch_id"]), reverse=True)
-        result = [self._attach_gas_analysis(item) for item in result]
+        result = [self._attach_sensor_analysis(item) for item in result]
         return {"inbox_path": str(self.inbox_root), "items": result}
 
     def queue_import(self, batch_id: str) -> dict[str, Any]:
@@ -191,7 +191,7 @@ class OfflineBatchManager:
                 self._archive_sensors(batch_id, source)
             except Exception as exc:
                 self.repository.mark_sensor_import_failed(batch_id, str(exc))
-        return self._attach_gas_analysis(
+        return self._attach_sensor_analysis(
             self.repository.get_offline_batch(batch_id)
         )
 
@@ -206,16 +206,20 @@ class OfflineBatchManager:
         return self.repository.confirm_offline_batch_report(batch_id)
 
     def get_batch(self, batch_id: str) -> dict[str, Any]:
-        return self._attach_gas_analysis(
+        return self._attach_sensor_analysis(
             self.repository.get_offline_batch(batch_id)
         )
 
-    def _attach_gas_analysis(self, batch: Mapping[str, Any]) -> dict[str, Any]:
+    def _attach_sensor_analysis(self, batch: Mapping[str, Any]) -> dict[str, Any]:
         result = dict(batch)
         if result.get("sensor_status") == "completed":
-            result["gas_analysis"] = analyze_gas_samples(
-                self.repository.sensor_samples_for_batch(str(result["batch_id"]))
-            )
+            samples = self.repository.sensor_samples_for_batch(str(result["batch_id"]))
+            result["gas_analysis"] = analyze_gas_samples(samples)
+            result["heat_sources"] = [
+                {"sample_key": event.sample_key, "maximum_c": event.maximum_c,
+                 "captured_at": event.captured_at}
+                for event in analyze_thermal_samples(samples).events
+            ]
         return result
 
     def retry_batch(self, batch_id: str) -> dict[str, Any]:
@@ -239,10 +243,18 @@ class OfflineBatchManager:
                     self.repository.mark_sensor_import_failed(batch_id, str(exc))
 
             self.inspection_service.reset_visual_sequence(batch_id)
-            for item in self.repository.pending_offline_items(batch_id):
+            for item in self.repository.get_offline_batch(batch_id)["items"]:
                 if self._stop_event.is_set():
                     self.repository.requeue_running_offline_batch(batch_id)
                     return True
+                if item["status"] != "pending":
+                    if item["status"] == "succeeded" and item.get("capture_id"):
+                        capture_id = str(item["capture_id"])
+                        if self.repository.capture_exists(capture_id):
+                            self.inspection_service.restore_capture_sequence(
+                                batch_id, capture_id, self.repository.get_capture(capture_id)
+                            )
+                    continue
                 relative_path = str(item["relative_path"])
                 self.repository.update_offline_item(
                     batch_id, relative_path, status="running"
@@ -274,6 +286,10 @@ class OfflineBatchManager:
                         if existing["status"] != "processed":
                             self.inspection_service.reprocess_capture(
                                 package.metadata.capture_id
+                            )
+                        else:
+                            self.inspection_service.restore_capture_sequence(
+                                batch_id, package.metadata.capture_id, existing
                             )
                     else:
                         self.inspection_service.ingest_capture(
@@ -316,8 +332,8 @@ class OfflineBatchManager:
         self._validate_current_input_contract(source)
         visible_root = source / "visible"
         visible_items = self._visible_items(visible_root)
-        if not visible_items:
-            raise ValidationError("offline batch contains no visible captures")
+        if not visible_items and not any((source / "thermal").rglob("*.png")):
+            raise ValidationError("offline batch contains no visible captures or thermal images")
 
         items: list[dict[str, Any]] = []
         diagnostics: list[dict[str, Any]] = []
@@ -453,37 +469,6 @@ class OfflineBatchManager:
             source / "thermal", archive_root / "thermal"
         )
         diagnostics = [*gas_diagnostics, *thermal_diagnostics]
-        visible_ids = {
-            item.stem
-            for item in self._visible_items(source / "visible")
-            if item.is_file()
-        }
-        linked_visible_ids: set[str] = set()
-        for sample_key, thermal in thermal_samples.items():
-            visible_capture_id = str(thermal.get("visible_capture_id") or "")
-            if not visible_capture_id:
-                continue
-            linked_visible_ids.add(visible_capture_id)
-            if visible_capture_id not in visible_ids:
-                thermal["warning"] = "missing_visible_frame"
-                diagnostics.append(
-                    {
-                        "scope": "images",
-                        "level": "warning",
-                        "sample_key": sample_key,
-                        "message": "missing_visible_frame",
-                    }
-                )
-        if linked_visible_ids:
-            for capture_id in sorted(visible_ids - linked_visible_ids):
-                diagnostics.append(
-                    {
-                        "scope": "images",
-                        "level": "warning",
-                        "capture_id": capture_id,
-                        "message": "missing_thermal_frame",
-                    }
-                )
         samples = [*gas_samples.values(), *thermal_samples.values()]
         samples.sort(
             key=lambda sample: (
@@ -718,9 +703,6 @@ class OfflineBatchManager:
                         stats.average_c if stats is not None else None
                     ),
                     "thermal_metadata_status": metadata_status,
-                    "visible_capture_id": (
-                        f"color_{match.group('date')}_{match.group('time')}_{microsecond}"
-                    ),
                 }
             except Exception as exc:
                 diagnostics.append(

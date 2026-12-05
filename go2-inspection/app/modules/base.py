@@ -19,6 +19,7 @@ class ModuleContext:
 
 class InspectionModule(Protocol):
     module_id: str
+    config: Mapping[str, Any]
 
     def run(self, context: ModuleContext) -> dict[str, Any]:
         """返回该模块自己的状态和结果，不修改其他模块输出。"""

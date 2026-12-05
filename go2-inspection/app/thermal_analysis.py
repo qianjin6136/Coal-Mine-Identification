@@ -1,4 +1,4 @@
-"""热像温度元数据校验、编号关联与异常判定。"""
+"""热像温度元数据校验与热源识别。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import math
 from typing import Any, Mapping, Sequence
 
 from .errors import ValidationError
-from .station_numbers import is_allowed_station_number
 
 
 THERMAL_STATS_METADATA_KEY = "thermal_stats_v1"
@@ -35,9 +34,6 @@ class ThermalEvent:
     captured_at: str
     maximum_c: float
     image_path: str | None
-    station_number: int | None
-    station_capture_id: str | None
-    association_delta_seconds: float | None
 
 
 @dataclass(frozen=True)
@@ -46,7 +42,6 @@ class ThermalAnalysis:
     readable_count: int
     unreadable_count: int
     maximum_c: float | None
-    candidates: tuple[ThermalEvent, ...]
     events: tuple[ThermalEvent, ...]
 
 
@@ -103,13 +98,11 @@ def parse_thermal_stats(
 
 def analyze_thermal_samples(
     samples: Sequence[Mapping[str, Any]],
-    captures: Sequence[Mapping[str, Any]],
     *,
     threshold_c: float = THERMAL_THRESHOLD_C,
 ) -> ThermalAnalysis:
-    """按最高温生成异常候选，并关联相同微秒时间戳的可见光编号。"""
+    """按整帧最高温逐张输出热源证据。"""
 
-    recognized = _recognized_station_captures(captures)
     thermal_rows = [sample for sample in samples if sample.get("thermal_stored_path")]
     readable: list[tuple[Mapping[str, Any], float, datetime]] = []
     for sample in thermal_rows:
@@ -130,17 +123,11 @@ def analyze_thermal_samples(
 
     candidates: list[ThermalEvent] = []
     for sample, maximum, captured_at in raw_candidates:
-        visible_capture_id = str(sample.get("visible_capture_id") or "")
-        station = _station_for_capture_id(visible_capture_id, recognized)
-        station_number = station[1] if station is not None else None
         event = ThermalEvent(
             sample_key=str(sample.get("sample_key") or ""),
             captured_at=captured_at.isoformat(),
             maximum_c=maximum,
             image_path=str(sample.get("thermal_stored_path") or "") or None,
-            station_number=station_number,
-            station_capture_id=station[2] if station is not None else None,
-            association_delta_seconds=(station[0] if station is not None else None),
         )
         candidates.append(event)
 
@@ -150,46 +137,8 @@ def analyze_thermal_samples(
         readable_count=len(readable),
         unreadable_count=len(thermal_rows) - len(readable),
         maximum_c=max(maximum_values) if maximum_values else None,
-        candidates=tuple(candidates),
         events=tuple(candidates),
     )
-
-
-def _recognized_station_captures(
-    captures: Sequence[Mapping[str, Any]],
-) -> list[tuple[datetime, int, str, float]]:
-    result: list[tuple[datetime, int, str, float]] = []
-    for capture in captures:
-        inspection = capture.get("result")
-        modules = inspection.get("modules") if isinstance(inspection, Mapping) else None
-        station = modules.get("station_number") if isinstance(modules, Mapping) else None
-        if not isinstance(station, Mapping) or station.get("status") != "confirmed":
-            continue
-        try:
-            number = int(station.get("number"))
-            captured_at = _parse_timestamp(capture.get("capture_time"))
-        except (TypeError, ValueError, ValidationError):
-            continue
-        if not is_allowed_station_number(number):
-            continue
-        confidence = _optional_finite_float(station.get("confidence")) or 0.0
-        result.append(
-            (captured_at, number, str(capture.get("capture_id") or ""), confidence)
-        )
-    return result
-
-
-def _station_for_capture_id(
-    capture_id: str,
-    recognized: Sequence[tuple[datetime, int, str, float]],
-) -> tuple[float, int, str] | None:
-    """新格式热像只关联共享时间戳对应的可见光抓拍。"""
-
-    matches = [item for item in recognized if item[2] == capture_id]
-    if not matches:
-        return None
-    _, number, matched_id, _ = max(matches, key=lambda item: item[3])
-    return 0.0, number, matched_id
 
 
 def _parse_timestamp(value: Any, *, require_timezone: bool = False) -> datetime:

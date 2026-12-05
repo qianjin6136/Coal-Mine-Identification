@@ -8,11 +8,9 @@ from typing import Any, Mapping, Sequence
 
 from ..domain import CaptureMetadata
 from ..errors import ConfigurationError
+from .digital_meter import DigitalMeterModule
 from .analog_meter import AnalogMeterModule
 from .base import InspectionModule, ModuleContext
-from .coal_rule import CoalRuleModule
-from .cloth_rule import ClothRuleModule
-from .indicator_lights import IndicatorLightsModule
 from .station_number import StationNumberModule
 
 
@@ -22,13 +20,8 @@ class ModuleRegistry:
     def __init__(
         self,
         modules: Sequence[InspectionModule],
-        *,
-        station_timeout_seconds: float = 60.0,
-        station_one_confidence: float = 0.46,
     ) -> None:
         self.modules = tuple(modules)
-        self.station_timeout_seconds = float(station_timeout_seconds)
-        self.station_one_confidence = float(station_one_confidence)
 
     def describe(self, *, detector_configured: bool) -> dict[str, dict[str, Any]]:
         """返回无需抓拍即可查看的模块启用/就绪状态。"""
@@ -42,11 +35,6 @@ class ModuleRegistry:
             if not enabled:
                 status = "disabled"
                 reason = str(config.get("reason", "disabled_by_configuration"))
-            elif isinstance(module, IndicatorLightsModule) and not config.get(
-                "model_ready", True
-            ):
-                status = "unavailable"
-                reason = str(config.get("reason") or "indicator_lights_not_ready")
             elif (
                 isinstance(module, StationNumberModule)
                 and module.recognition_mode == "image_classifier"
@@ -96,12 +84,7 @@ class ModuleRegistry:
                 }
                 continue
             try:
-                if isinstance(module, (CoalRuleModule, ClothRuleModule)):
-                    results[module.module_id] = module.run(
-                        context, results.get("station_number")
-                    )
-                else:
-                    results[module.module_id] = module.run(context)
+                results[module.module_id] = module.run(context)
             except Exception as exc:
                 # 一个小模块失败不能阻止其他模块保存结果。
                 results[module.module_id] = {
@@ -133,21 +116,10 @@ def build_module_registry_from_config(
 ) -> ModuleRegistry:
     """从已合并的配置快照构建模块，供运行时热更新使用。"""
 
-    sequence = config.get("visual_sequence", {})
-    if not isinstance(sequence, Mapping):
-        sequence = {}
     return ModuleRegistry(
         [
             StationNumberModule(config.get("station_number", {}), project_root),
-            CoalRuleModule(config.get("coal_rule", {})),
-            ClothRuleModule(config.get("cloth_rule", {})),
-            IndicatorLightsModule(config.get("indicator_lights", {})),
+            DigitalMeterModule(config.get("digital_meter", {})),
             AnalogMeterModule(config.get("analog_meter", {})),
-        ],
-        station_timeout_seconds=float(
-            sequence.get("station_timeout_seconds", 60.0)
-        ),
-        station_one_confidence=float(
-            sequence.get("station_one_confidence", 0.46)
-        ),
+        ]
     )

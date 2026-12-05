@@ -19,7 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 VENV_ROOT = PROJECT_ROOT / ".venv"
 SUPPORTED_SYSTEMS = {"Windows", "Linux"}
 SUPPORTED_MACHINES = {"AMD64", "x86_64"}
-SUPPORTED_UBUNTU_RELEASES = {"22.04"}
+SUPPORTED_UBUNTU_RELEASES = {"22.04", "24.04"}
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -228,7 +228,7 @@ def validate_host(
         if distribution != "ubuntu" or release not in SUPPORTED_UBUNTU_RELEASES:
             raise InstallError(
                 f"不支持的 Linux：{distribution} {release}；仅支持 Ubuntu "
-                "22.04。"
+                "22.04 和 24.04。"
             )
 
 

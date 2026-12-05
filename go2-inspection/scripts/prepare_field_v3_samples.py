@@ -31,11 +31,8 @@ from app.image_io import read_bgr_image
 
 CLASS_NAMES = [
     "station_marker",
-    "foreign_object",
     "digital_meter",
     "analog_meter",
-    "indicator_red",
-    "indicator_green",
 ]
 
 
@@ -102,37 +99,6 @@ def _detect_blue_markers(image: np.ndarray) -> list[tuple[int, int, int, int]]:
     return boxes
 
 
-def _detect_bright_cloth(image: np.ndarray) -> list[tuple[int, int, int, int]]:
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    masks = [
-        cv2.inRange(hsv, (5, 120, 120), (35, 255, 255)),   # yellow/orange
-        cv2.inRange(hsv, (35, 80, 80), (95, 255, 255)),    # green/cyan cloth
-        cv2.inRange(hsv, (140, 80, 80), (179, 255, 255)),  # magenta/reddish cloth
-    ]
-    mask = masks[0]
-    for item in masks[1:]:
-        mask = cv2.bitwise_or(mask, item)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    boxes: list[tuple[int, int, int, int]] = []
-    height, width = image.shape[:2]
-    min_area = width * height * 0.0008
-    max_area = width * height * 0.25
-    for contour in contours:
-        area = cv2.contourArea(contour)
-        if area < min_area or area > max_area:
-            continue
-        x, y, w, h = cv2.boundingRect(contour)
-        # Skip huge background panels / barriers near image edges.
-        if w > width * 0.55 or h > height * 0.55:
-            continue
-        if y < height * 0.05 and h > height * 0.35:
-            continue
-        boxes.append((x, y, x + w, y + h))
-    return boxes
-
-
 def _detect_analog_meter(image: np.ndarray) -> list[tuple[int, int, int, int]]:
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     gray = cv2.medianBlur(gray, 5)
@@ -159,36 +125,6 @@ def _detect_analog_meter(image: np.ndarray) -> list[tuple[int, int, int, int]]:
         y2 = min(height - 1, cy + radius)
         boxes.append((x1, y1, x2, y2))
     return boxes[:3]
-
-
-def _detect_indicators(image: np.ndarray) -> dict[str, list[tuple[int, int, int, int]]]:
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    red = cv2.bitwise_or(
-        cv2.inRange(hsv, (0, 100, 120), (12, 255, 255)),
-        cv2.inRange(hsv, (165, 100, 120), (179, 255, 255)),
-    )
-    green = cv2.inRange(hsv, (40, 80, 100), (95, 255, 255))
-    result: dict[str, list[tuple[int, int, int, int]]] = {
-        "indicator_red": [],
-        "indicator_green": [],
-    }
-    height, width = image.shape[:2]
-    min_area = width * height * 0.00015
-    max_area = width * height * 0.04
-    for name, mask in (("indicator_red", red), ("indicator_green", green)):
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        for contour in contours:
-            area = cv2.contourArea(contour)
-            if area < min_area or area > max_area:
-                continue
-            x, y, w, h = cv2.boundingRect(contour)
-            aspect = w / max(h, 1)
-            if not 0.5 <= aspect <= 2.0:
-                continue
-            result[name].append((x, y, x + w, y + h))
-        result[name] = result[name][:2]
-    return result
 
 
 def _detect_digital_meter(image: np.ndarray) -> list[tuple[int, int, int, int]]:
@@ -232,24 +168,9 @@ def _annotate_for_kind(
     if kind in {"number", "cloth", "number_without_cloth"}:
         for box in _detect_blue_markers(image):
             labels.append(("station_marker", box))
-        if kind == "cloth":
-            for box in _detect_bright_cloth(image):
-                labels.append(("foreign_object", box))
     if kind.startswith("light_"):
         for box in _detect_digital_meter(image):
             labels.append(("digital_meter", box))
-        indicators = _detect_indicators(image)
-        expected = {
-            "light_red": {"indicator_red"},
-            "light_green": {"indicator_green"},
-            "light_both": {"indicator_red", "indicator_green"},
-            "light_none": set(),
-        }[kind]
-        for name, boxes in indicators.items():
-            if name not in expected:
-                continue
-            for box in boxes:
-                labels.append((name, box))
     if kind == "pointertable":
         for box in _detect_analog_meter(image):
             labels.append(("analog_meter", box))
@@ -277,19 +198,8 @@ def _annotate_source(
     try:
         manual = extract_manual_annotations(image_path, kind)
     except ManualAnnotationError as exc:
-        retained = (
-            [item for item in automatic if item[0] == "station_marker"]
-            if kind == "cloth"
-            else []
-        )
-        return retained, [f"手工框提取失败：{exc}"], marked_path
-
-    if kind == "cloth":
-        labels = [item for item in automatic if item[0] == "station_marker"]
-        labels.extend(manual.boxes)
-    else:
-        labels = list(manual.boxes)
-    return labels, [], manual.marked_path
+        return [], [f"手工框提取失败：{exc}"], marked_path
+    return list(manual.boxes), [], manual.marked_path
 
 
 def _grouped_split_assignments(
@@ -399,7 +309,6 @@ def main() -> None:
     class_index = {name: index for index, name in enumerate(CLASS_NAMES)}
     manifest: list[dict[str, object]] = []
     counts = {name: 0 for name in CLASS_NAMES}
-    cloth_positive = 0
 
     for index, (kind, image_path, source_path) in enumerate(organized):
         image = read_bgr_image(image_path)
@@ -416,8 +325,6 @@ def main() -> None:
                 f"manual annotation validation failed for {image_path}: "
                 + "; ".join(annotation_issues)
             )
-        if any(name == "foreign_object" for name, _ in labels):
-            cloth_positive += 1
         split = split_assignments[image_path]
         stem = f"{image_path.parent.name}_{image_path.stem}".replace(" ", "_")
         dst_image = dataset_root / "images" / split / f"{stem}{image_path.suffix.lower()}"
@@ -486,7 +393,6 @@ def main() -> None:
         "field_root": str(field_root.resolve()),
         "dataset_root": str(dataset_root.resolve()),
         "images": len(manifest),
-        "cloth_positive_images": cloth_positive,
         "class_box_counts": counts,
         "splits": {
             split: sum(1 for item in manifest if item["split"] == split)

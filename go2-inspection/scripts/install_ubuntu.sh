@@ -81,8 +81,8 @@ if [[ "${ID:-}" != "ubuntu" ]]; then
     echo "This installer supports Ubuntu only; detected: ${ID:-unknown}" >&2
     exit 1
 fi
-if [[ "${VERSION_ID:-}" != "22.04" ]]; then
-    echo "Supported release is Ubuntu 22.04 only; detected: ${VERSION_ID:-unknown}" >&2
+if [[ "${VERSION_ID:-}" != "22.04" && "${VERSION_ID:-}" != "24.04" ]]; then
+    echo "Supported releases are Ubuntu 22.04 and 24.04; detected: ${VERSION_ID:-unknown}" >&2
     exit 1
 fi
 
@@ -126,6 +126,10 @@ run_as_root() {
 
 install_system_dependencies() {
     run_as_root apt-get update
+    if [[ "${VERSION_ID}" == "24.04" && "${force_source_build}" == false ]]; then
+        run_as_root apt-get install -y python3.12-venv libglib2.0-0t64 libgl1
+        return
+    fi
     echo "Ubuntu ${VERSION_ID}：准备 CPython ${python_version} 源码构建依赖。"
         run_as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y \
             build-essential \

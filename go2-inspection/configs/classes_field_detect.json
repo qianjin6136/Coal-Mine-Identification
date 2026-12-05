@@ -2,37 +2,19 @@
   "station_marker": {
     "id": "station_marker",
     "type": "station_marker",
-    "name_cn": "托辊位置编号牌",
-    "train": true
-  },
-  "foreign_object": {
-    "id": "foreign_object",
-    "type": "foreign_object",
-    "name_cn": "皮带异物/彩布",
+    "name_cn": "编号牌",
     "train": true
   },
   "digital_meter": {
     "id": "digital_meter",
     "type": "digital_meter",
-    "name_cn": "变电硐室 LED 数字仪表",
+    "name_cn": "LED数字表",
     "train": true
   },
   "analog_meter": {
     "id": "analog_meter",
     "type": "analog_meter",
     "name_cn": "指针表",
-    "train": true
-  },
-  "indicator_red": {
-    "id": "indicator_red",
-    "type": "indicator_red",
-    "name_cn": "红色指示灯",
-    "train": true
-  },
-  "indicator_green": {
-    "id": "indicator_green",
-    "type": "indicator_green",
-    "name_cn": "绿色指示灯",
     "train": true
   }
 }

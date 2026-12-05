@@ -29,11 +29,8 @@ IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 HISTORICAL_DIRECTORY = "之前的样本与数据"
 CLASS_COLORS = {
     "station_marker": (24, 116, 205),
-    "foreign_object": (255, 140, 0),
     "digital_meter": (132, 52, 190),
     "analog_meter": (0, 150, 136),
-    "indicator_red": (220, 45, 55),
-    "indicator_green": (28, 160, 75),
 }
 
 
@@ -83,26 +80,10 @@ def _images(sample_root: Path) -> list[tuple[Path, Path, tuple[str, str, str]]]:
 def _issues(kind: str, annotations: list[dict[str, Any]]) -> list[str]:
     classes = [str(item["class"]) for item in annotations]
     issues: list[str] = []
-    if kind == "number" and "station_marker" not in classes:
+    if kind in {"number", "cloth", "number_without_cloth"} and "station_marker" not in classes:
         issues.append("编号牌框缺失")
-    if kind == "number":
-        issues.append("布条状态待分类")
-    if kind in {"cloth", "number_without_cloth"} and "station_marker" not in classes:
-        issues.append("编号牌框缺失")
-    if kind == "cloth" and "foreign_object" not in classes:
-        issues.append("有布条样本未找到布条框")
     if kind.startswith("light_") and "digital_meter" not in classes:
         issues.append("数字表框缺失")
-    expected_lights = {
-        "light_red": {"indicator_red"},
-        "light_green": {"indicator_green"},
-        "light_both": {"indicator_red", "indicator_green"},
-        "light_none": set(),
-    }
-    if kind in expected_lights:
-        missing = expected_lights[kind] - set(classes)
-        for name in sorted(missing):
-            issues.append(f"{name}框缺失")
     if kind == "pointertable" and "analog_meter" not in classes:
         issues.append("指针表框缺失")
     return issues
@@ -214,10 +195,7 @@ def build_review_pack(sample_root: Path, output_root: Path) -> dict[str, Any]:
     preview_rows: list[tuple[int, Path, str]] = []
     corrected_preview_rows: list[tuple[int, Path, str]] = []
     manual_box_counts = {
-        "foreign_object": 0,
         "digital_meter": 0,
-        "indicator_red": 0,
-        "indicator_green": 0,
     }
     for index, (source, relative, category) in enumerate(
         _images(sample_root), start=1

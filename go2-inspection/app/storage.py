@@ -1327,6 +1327,18 @@ class CaptureRepository:
                 (batch_id,),
             )
 
+    def heat_source_image_path(self, batch_id: str, sample_key: str) -> Path | None:
+        from .thermal_analysis import THERMAL_THRESHOLD_C
+
+        with self._connection() as connection:
+            row = connection.execute(
+                """SELECT thermal_stored_path FROM sensor_samples
+                   WHERE batch_id = ? AND sample_key = ? AND thermal_maximum_c > ?
+                   AND COALESCE(thermal_metadata_status, '') IN ('', 'valid')""",
+                (batch_id, sample_key, THERMAL_THRESHOLD_C),
+            ).fetchone()
+        return Path(row[0]) if row and row[0] else None
+
     def sensor_samples_for_batch(self, batch_id: str) -> list[dict[str, Any]]:
         """按时间返回结构化传感器样本，供后续气体/热像模块直接消费。"""
 

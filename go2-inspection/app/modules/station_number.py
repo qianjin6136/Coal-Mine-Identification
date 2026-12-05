@@ -1,4 +1,4 @@
-"""固定工位编号模块。"""
+"""编号牌模块。"""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ class StationNumberModule:
         project_root: Path | None = None,
     ) -> None:
         self.config = dict(config)
-        self.allowed = {
+        self.allowed = set(DEFAULT_ALLOWED_STATION_NUMBERS) & {
             int(value)
             for value in config.get(
                 "allowed_numbers", DEFAULT_ALLOWED_STATION_NUMBERS

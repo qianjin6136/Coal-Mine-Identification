@@ -1,21 +1,15 @@
 "use strict";
 
 const MODULE_LABELS = {
-  station_number: "皮带编号识别",
-  indicator_lights: "变电硐室识别",
-  analog_meter: "水泵硐室识别",
+  station_number: "编号牌",
+  digital_meter: "LED数字表",
+  analog_meter: "指针表",
 };
 
 const MODULE_DESCRIPTIONS = {
   station_number: "自动识别编号牌。",
-  indicator_lights: "自动识别红绿灯和数字表位置。",
+  digital_meter: "检测LED数字表并保留证据图。",
   analog_meter: "自动检出三块指针表。",
-};
-
-const MODULE_RESULT_LABELS = {
-  ...MODULE_LABELS,
-  coal_rule: "煤堆判定",
-  cloth_rule: "皮带布条判定",
 };
 
 const STATUS_LABELS = {
@@ -44,17 +38,15 @@ const RECOGNITION_STATUS_LABELS = {
 };
 
 const REASON_LABELS = {
-  no_confirmed_station_number_readings: "没有获得可信的工位编号读数",
+  no_confirmed_station_number_readings: "没有获得可信的编号牌读数",
   station_number_confidence_below_threshold: "编号候选置信度低于阈值",
-  multi_frame_station_numbers_do_not_agree: "多帧工位编号结果不一致",
+  multi_frame_station_numbers_do_not_agree: "多帧编号牌结果不一致",
   multi_frame_majority_confirmed: "多帧多数结果已确认",
   station_number_template_confirmed: "编号模板匹配已确认",
-  station_image_classifier_not_trained: "工位编号识别模型尚未训练",
+  station_image_classifier_not_trained: "编号牌模型尚未训练",
   station_id_is_not_numeric: "任务工位不是数字编号",
-  station_number_outside_allowed_range: "工位编号不在当前模型支持范围内",
+  station_number_outside_allowed_range: "编号牌不在当前模型支持范围内",
   station_marker_not_detected: "YOLO 未检测到编号牌，未执行编号读取",
-  station_number_unreadable_for_cloth_rule: "编号不可读，无法应用布条编号规则",
-  station_number_unreadable_for_coal_rule: "编号不可读，无法应用煤堆编号规则",
   invalid_station_marker_bbox: "YOLO 编号牌目标框无效",
   no_confirmed_frame_readings: "没有获得可信的数字表读数",
   normal_and_abnormal_reference_images_are_not_available: "缺少正常与异常参考图",
@@ -215,9 +207,24 @@ function offlineBatchCard(batch) {
         ? `按通道汇总：有效记录 ${gasAnalysis.normal_count || 0}，报警记录 ${gasAnalysis.abnormal_count || 0}`
         : "导入后按气体通道独立汇总有效读数与报警状态",
     ),
-    batchMetric("红外热像", String(batch.thermal_frame_count || 0), "最高温 ≥ 45℃ 判定为异常"),
+    batchMetric("红外热像", String(batch.thermal_frame_count || 0), "最高温 > 45℃ 时输出热源图片"),
   );
   card.appendChild(metrics);
+
+  for (const event of batch.heat_sources || []) {
+    const link = document.createElement("a");
+    link.href = `/api/v1/offline-batches/${encodeURIComponent(batch.batch_id)}/heat-sources/${encodeURIComponent(event.sample_key)}`;
+    link.target = "_blank";
+    link.rel = "noopener";
+    const image = document.createElement("img");
+    image.loading = "lazy";
+    image.width = 120;
+    image.alt = `热源识别 · ${formatDate(event.captured_at)} · ${event.maximum_c}℃`;
+    image.title = image.alt;
+    image.src = link.href;
+    link.appendChild(image);
+    card.appendChild(link);
+  }
 
   if (gasAnalysis && (gasAnalysis.abnormal_events || []).length) {
     const events = document.createElement("ul");
@@ -400,16 +407,16 @@ function renderBatchReadingsEditor(editor, batch) {
   const grid = document.createElement("div");
   grid.className = "batch-readings-grid";
   grid.append(
-    readingInput("数字表读数", "digital-reading", substation.digital_reading),
+    readingInput("LED数字表读数", "digital-reading", substation.digital_reading),
     readingInput("指针表 1", "analog-1", analog[0]),
     readingInput("指针表 2", "analog-2", analog[1]),
     readingInput("指针表 3", "analog-3", analog[2]),
     evidenceSelect(
-      "变电硐室证据图", "substation-evidence", batch.evidence_candidates || [],
+      "LED数字表证据图", "substation-evidence", batch.evidence_candidates || [],
       substation.evidence_capture_id || batch.recommended_evidence?.substation,
     ),
     evidenceSelect(
-      "水泵硐室证据图", "pump-evidence", batch.evidence_candidates || [],
+      "指针表证据图", "pump-evidence", batch.evidence_candidates || [],
       pump.evidence_capture_id || batch.recommended_evidence?.pump_room,
     ),
   );
@@ -570,13 +577,6 @@ function renderRuntimeSettings(payload) {
   renderInferenceMode(payload);
   setRangeValue("detector-confidence", current.detector.confidence);
   setRangeValue("fusion-iou", current.pipeline.fusion_iou);
-  byId("coal-stations").value = (current.coal_rule?.station_numbers || []).join(", ");
-  byId("cloth-stations").value = (current.cloth_rule?.station_numbers || []).join(", ");
-  byId("report-digital-reading").value = current.report_readings?.digital_meter || "";
-  const analogReadings = current.report_readings?.analog_meters || [null, null, null];
-  [1, 2, 3].forEach((index) => {
-    byId(`report-analog-${index}`).value = analogReadings[index - 1] || "";
-  });
   renderModules(current, payload.module_status);
   markSettingsSaved();
 }
@@ -720,32 +720,8 @@ function currentSettingsPatch() {
   return {
     detector: {confidence: Number(byId("detector-confidence").value)},
     pipeline: {fusion_iou: Number(byId("fusion-iou").value)},
-    coal_rule: {
-      station_numbers: parseStationNumberList(byId("coal-stations").value, "煤堆"),
-    },
-    cloth_rule: {
-      station_numbers: parseStationNumberList(byId("cloth-stations").value, "布条"),
-    },
-    report_readings: {
-      digital_meter: byId("report-digital-reading").value,
-      analog_meters: [1, 2, 3].map((index) => byId(`report-analog-${index}`).value),
-    },
     modules,
   };
-}
-
-function parseStationNumberList(rawValue, label) {
-  const text = String(rawValue || "").trim();
-  if (!text) return [];
-  const values = text.split(/[,，\s]+/).filter(Boolean).map((token) => {
-    if (!/^\d+$/.test(token)) throw new Error(`${label}编号“${token}”不是有效数字`);
-    const value = Number(token);
-    if (!Number.isInteger(value) || value < 1 || value > 20) {
-      throw new Error(`${label}编号必须在 1–20 之间`);
-    }
-    return value;
-  });
-  return [...new Set(values)].sort((left, right) => left - right);
 }
 
 async function loadRuntimeSettings() {
@@ -767,7 +743,7 @@ async function saveRuntimeSettings() {
       body: JSON.stringify(currentSettingsPatch()),
     });
     renderRuntimeSettings(payload);
-    showToast("参数已保存；编号规则用于新任务，仪表读数已用于所有后续报告");
+    showToast("参数已保存");
     await loadHealth();
   } catch (error) {
     showToast(error.message, true);
@@ -777,7 +753,7 @@ async function saveRuntimeSettings() {
 }
 
 async function resetRuntimeSettings() {
-  if (!window.confirm("恢复项目默认参数？历史识别结果不会自动重跑，报告读数也会恢复默认值。")) return;
+  if (!window.confirm("恢复项目默认参数？历史识别结果不会自动重跑。")) return;
   const button = byId("reset-settings");
   button.disabled = true;
   try {
@@ -1338,10 +1314,11 @@ function buildModuleSection(capture) {
     return section;
   }
   Object.entries(modules).forEach(([moduleId, result]) => {
+    if (!Object.hasOwn(MODULE_LABELS, moduleId)) return;
     const card = document.createElement("article");
     card.className = "module-result";
     const title = document.createElement("strong");
-    title.textContent = MODULE_RESULT_LABELS[moduleId] || moduleId;
+    title.textContent = MODULE_LABELS[moduleId];
     const status = document.createElement("span");
     status.textContent = statusText(result.status || "unknown");
     const summary = document.createElement("p");
@@ -1363,12 +1340,7 @@ function moduleResultText(moduleId, result) {
   if (moduleId === "station_number" && result.number !== null && result.number !== undefined) {
     return `最终结果：${result.number} 号`;
   }
-  if (moduleId === "cloth_rule" && typeof result.present === "boolean") {
-    return result.present ? "编号命中：判定有布条" : "编号未命中：判定无布条";
-  }
-  if (moduleId === "coal_rule" && typeof result.present === "boolean") {
-    return result.present ? "编号命中：判定有煤堆" : "编号未命中：判定无煤堆";
-  }
+  if (moduleId === "digital_meter" && Number.isInteger(result.count)) return `检出 ${result.count} 个LED数字表`;
   const objects = result.objects ?? result.meters;
   if (Array.isArray(objects)) return `识别目标：${objects.length} 个`;
   const preferred = result.raw_text ?? result.number ?? result.value ?? result.present;
@@ -1387,18 +1359,18 @@ function buildStationOverrideSection(capture) {
       ? `，置信度 ${(modelConfidence * 100).toFixed(1)}%` : ""}；原始证据图见上方任务图片。`;
   const current = document.createElement("p");
   current.textContent = station.number == null
-    ? "模型未获得可信编号，请人工输入 1–20。"
+    ? "模型未获得可信编号，请人工输入 1–5。"
     : `当前有效编号：${station.number} 号${station.source === "manual" ? "（人工）" : "（模型）"}`;
   const form = document.createElement("div");
   form.className = "form-grid";
   form.append(
-    formField("编号 1–20", "station-number-override", "number", false),
+    formField("编号 1–5", "station-number-override", "number", false),
     formField("操作人", "station-operator", "text", true),
     formField("确认原因", "station-reason", "text", false),
   );
   const number = form.querySelector("#station-number-override");
   number.min = "1";
-  number.max = "20";
+  number.max = "5";
   number.step = "1";
   if (station.number != null) number.value = station.number;
   const actions = document.createElement("div");
@@ -1414,8 +1386,8 @@ function buildStationOverrideSection(capture) {
   save.textContent = "保存人工编号";
   save.addEventListener("click", () => {
     const value = Number(byId("station-number-override").value);
-    if (!Number.isInteger(value) || value < 1 || value > 20) {
-      showToast("编号必须是 1–20 的整数", true);
+    if (!Number.isInteger(value) || value < 1 || value > 5) {
+      showToast("编号必须是 1–5 的整数", true);
       return;
     }
     saveStationOverride(value);
@@ -1767,14 +1739,6 @@ function bindEvents() {
       markSettingsDirty();
     });
   });
-  [
-    "coal-stations",
-    "cloth-stations",
-    "report-digital-reading",
-    "report-analog-1",
-    "report-analog-2",
-    "report-analog-3",
-  ].forEach((id) => byId(id).addEventListener("input", markSettingsDirty));
   byId("save-settings").addEventListener("click", saveRuntimeSettings);
   byId("reset-settings").addEventListener("click", resetRuntimeSettings);
   byId("mode-noop").addEventListener("click", () => switchInferenceMode("noop"));

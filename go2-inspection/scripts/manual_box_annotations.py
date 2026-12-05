@@ -14,17 +14,13 @@ from PIL import Image, ImageOps
 MARKED_COPY_RE = re.compile(r"^(?P<stem>.+)\(1\)(?P<suffix>\.[^.]+)$")
 
 CLASS_COLORS: dict[str, tuple[int, int, int]] = {
-    "foreign_object": (255, 140, 0),
     "digital_meter": (132, 52, 190),
-    "indicator_red": (220, 45, 55),
-    "indicator_green": (28, 160, 75),
 }
 
 EXPECTED_MANUAL_CLASSES: dict[str, tuple[str, ...]] = {
-    "cloth": ("foreign_object",),
-    "light_red": ("digital_meter", "indicator_red"),
-    "light_green": ("digital_meter", "indicator_green"),
-    "light_both": ("digital_meter", "indicator_red", "indicator_green"),
+    "light_red": ("digital_meter",),
+    "light_green": ("digital_meter",),
+    "light_both": ("digital_meter",),
     "light_none": ("digital_meter",),
 }
 
@@ -77,10 +73,7 @@ def extract_manual_annotations(source: Path, kind: str) -> ManualAnnotationResul
     boxes: list[tuple[str, tuple[int, int, int, int]]] = []
     for class_name in expected:
         mask = _class_mask(clean, marked, class_name)
-        if class_name == "foreign_object":
-            bbox = _bbox_from_fragmented_frame(mask, width, height, class_name)
-        else:
-            bbox = _bbox_from_connected_frame(mask, width, height, class_name)
+        bbox = _bbox_from_connected_frame(mask, width, height, class_name)
         boxes.append((class_name, bbox))
     return ManualAnnotationResult(marked_path=marked_path, boxes=tuple(boxes))
 
@@ -103,39 +96,9 @@ def _class_mask(
     marked_i16 = marked.astype(np.int16)
     marked_distance = np.linalg.norm(marked_i16 - color, axis=2)
 
-    if class_name == "foreign_object":
-        # Orange cloth can already be close to the frame color. Requiring the
-        # marked copy to move materially closer to the palette removes the
-        # cloth pixels while retaining the JPEG-compressed 3 px outline.
-        clean_distance = np.linalg.norm(clean_i16 - color, axis=2)
-        mask = (marked_distance < 85.0) & (
-            clean_distance - marked_distance > 45.0
-        )
-    else:
-        # Lamp glows may share the frame hue, so use pairwise image delta and
-        # let connected-component geometry select the added rectangle.
-        delta = np.linalg.norm(marked_i16 - clean_i16, axis=2)
-        mask = (marked_distance < 75.0) & (delta > 30.0)
+    delta = np.linalg.norm(marked_i16 - clean_i16, axis=2)
+    mask = (marked_distance < 75.0) & (delta > 30.0)
     return mask.astype(np.uint8)
-
-
-def _bbox_from_fragmented_frame(
-    mask: np.ndarray,
-    width: int,
-    height: int,
-    class_name: str,
-) -> tuple[int, int, int, int]:
-    ys, xs = np.where(mask > 0)
-    if xs.size < 40:
-        raise ManualAnnotationError(f"{class_name} frame has too few pixels")
-    bbox = (
-        int(xs.min()),
-        int(ys.min()),
-        min(width, int(xs.max()) + 1),
-        min(height, int(ys.max()) + 1),
-    )
-    _validate_bbox(mask, bbox, width, height, class_name)
-    return bbox
 
 
 def _bbox_from_connected_frame(

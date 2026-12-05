@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from threading import RLock
 from typing import Any, Callable, Mapping, Sequence, TYPE_CHECKING
 
@@ -96,6 +97,16 @@ class InspectionService:
     def reset_visual_sequence(self, batch_id: str) -> None:
         with self._runtime_lock:
             self.pipeline.reset_visual_sequence(batch_id)
+
+    def restore_capture_sequence(self, batch_id: str, capture_id: str, capture: Mapping[str, Any]) -> None:
+        """批次续跑时重放已处理抓拍的编号牌结果。"""
+
+        station = ((capture.get("result") or {}).get("modules") or {}).get("station_number")
+        if not station or station.get("number") != 5:
+            return
+        metadata = self.repository.get_metadata(capture_id)
+        with self._runtime_lock:
+            self.pipeline.observe_station_number(replace(metadata, batch_id=batch_id), station)
 
     def list_offline_batches(self) -> dict[str, Any]:
         if self.offline_batches is None:
@@ -194,7 +205,7 @@ class InspectionService:
                 (
                     float(obj.get("confidence") or 0.0)
                     for obj in objects
-                    if obj.get("type") in {"digital_meter", "indicator_red", "indicator_green"}
+                    if obj.get("type") == "digital_meter"
                 ),
                 default=0.0,
             )
@@ -259,14 +270,7 @@ class InspectionService:
             raise ReportNotReadyError("offline batch report has not been confirmed")
         if not self.report_team_name:
             raise ValidationError("请先在 configs/app.json 中配置 report.team_name")
-        report_readings = (
-            self.runtime_settings.snapshot().get("report_readings", {})
-            if self.runtime_settings is not None
-            else {}
-        )
-        report = build_batch_report(
-            self.repository, batch_id, report_readings=report_readings
-        )
+        report = build_batch_report(self.repository, batch_id)
         return render_report_html(
             report, self.report_team_name, self.report_track_name
         )
@@ -372,7 +376,7 @@ class InspectionService:
         capture_id: str,
         payload: Mapping[str, Any],
     ) -> dict[str, Any]:
-        """人工设置或恢复编号模块结果，同时重算煤堆和布条编号规则。"""
+        """人工设置或恢复编号模块结果。"""
 
         existing = self.repository.get_capture(capture_id)
         result = existing.get("result")
@@ -407,7 +411,7 @@ class InspectionService:
             audit_reason = reason or "恢复编号模型结果"
         else:
             if not is_allowed_station_number(number):
-                raise ValidationError("station number must be an integer between 1 and 20")
+                raise ValidationError("station number must be an integer between 1 and 5")
             station = {
                 "enabled": True,
                 "status": "confirmed",
@@ -420,39 +424,8 @@ class InspectionService:
             warnings.append("station_number_manually_overridden")
             audit_reason = reason or f"人工确认编号为 {int(number)}"
 
-        cloth_station_numbers = self._rule_station_numbers(result, "cloth_rule")
-        coal_station_numbers = self._rule_station_numbers(result, "coal_rule")
-        if station.get("status") == "confirmed" and station.get("number") is not None:
-            effective_number = int(station["number"])
-            modules["cloth_rule"] = {
-                "enabled": True,
-                "status": "confirmed",
-                "present": effective_number in cloth_station_numbers,
-                "station_number": effective_number,
-                "source": "station_number_rule",
-            }
-            modules["coal_rule"] = {
-                "enabled": True,
-                "status": "confirmed",
-                "present": effective_number in coal_station_numbers,
-                "station_number": effective_number,
-                "source": "station_number_rule",
-            }
-        else:
-            modules["cloth_rule"] = {
-                "enabled": True,
-                "status": "unavailable",
-                "present": None,
-                "reason": "station_number_unreadable_for_cloth_rule",
-                "source": "station_number_rule",
-            }
-            modules["coal_rule"] = {
-                "enabled": True,
-                "status": "unavailable",
-                "present": None,
-                "reason": "station_number_unreadable_for_coal_rule",
-                "source": "station_number_rule",
-            }
+        modules.pop("coal_rule", None)
+        modules.pop("cloth_rule", None)
         corrected_result = {**result, "modules": modules, "warnings": warnings}
         self.repository.invalidate_report_confirmation_for_capture(capture_id)
         self.repository.save_correction(
@@ -462,18 +435,6 @@ class InspectionService:
             reason=audit_reason,
         )
         return self.get_capture(capture_id)
-
-    def _rule_station_numbers(
-        self, result: Mapping[str, Any], section: str
-    ) -> set[int]:
-        parameters = result.get("processing_parameters")
-        rule = parameters.get(section) if isinstance(parameters, Mapping) else None
-        values = rule.get("station_numbers") if isinstance(rule, Mapping) else None
-        if not isinstance(values, list) and self.runtime_settings is not None:
-            values = self.runtime_settings.snapshot().get(section, {}).get(
-                "station_numbers", []
-            )
-        return {int(value) for value in values or []}
 
     def reprocess_capture(self, capture_id: str) -> dict[str, Any]:
         """使用当前模型和配置重跑既有原图，并停用旧人工修正但保留审计。"""
@@ -602,13 +563,7 @@ class InspectionService:
                     detector_configured=self.pipeline.detector.configured
                 )
                 result["visual_sequence"] = {
-                    "station_timeout_seconds": float(
-                        self.pipeline.module_registry.station_timeout_seconds
-                    ),
-                    "station_one_confidence": float(
-                        self.pipeline.module_registry.station_one_confidence
-                    ),
-                    "timeout_reason": "station_timeout_60s",
+                    "switch_number": 5,
                 }
         return result
 
@@ -629,19 +584,13 @@ class InspectionService:
                 "limits": {
                     "max_image_bytes": self.max_image_bytes,
                     "station_number_min": 1,
-                    "station_number_max": 20,
+                    "station_number_max": 5,
                 },
                 "module_status": module_status,
             }
             if self.pipeline.module_registry is not None:
                 payload["visual_sequence"] = {
-                    "station_timeout_seconds": float(
-                        self.pipeline.module_registry.station_timeout_seconds
-                    ),
-                    "station_one_confidence": float(
-                        self.pipeline.module_registry.station_one_confidence
-                    ),
-                    "timeout_reason": "station_timeout_60s",
+                    "switch_number": 5,
                 }
             if self._inference_status_provider is not None:
                 payload["inference"] = dict(self._inference_status_provider())

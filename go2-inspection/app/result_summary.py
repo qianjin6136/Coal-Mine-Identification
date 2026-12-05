@@ -5,18 +5,13 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 MODULE_NAMES = {
-    "coal_rule": "煤堆编号规则",
-    "cloth_rule": "皮带布条编号规则",
-    "station_number": "皮带编号识别",
-    "indicator_lights": "红绿指示灯",
-    "analog_meter": "水泵指针表（检出）",
+    "station_number": "编号牌",
+    "digital_meter": "LED数字表",
+    "analog_meter": "指针表",
 }
 
 _PRIMARY_PRIORITY = {
     "station_number": 0,
-    "coal_rule": 1,
-    "cloth_rule": 2,
-    "indicator_lights": 3,
     "analog_meter": 4,
     "manual_review": 5,
     "yolo": 6,
@@ -79,7 +74,7 @@ def build_recognition_summary(
     raw_modules = result.get("modules")
     if isinstance(raw_modules, Mapping):
         for module_id, raw_module in raw_modules.items():
-            if module_id == "visual_sequence":
+            if module_id not in MODULE_NAMES:
                 continue
             if not isinstance(raw_module, Mapping):
                 continue
@@ -142,25 +137,13 @@ def _module_value(
     if module_id == "station_number":
         number = result.get("number")
         return number, f"{number} 号" if number is not None else "未识别成功"
+    if module_id == "digital_meter":
+        count = result.get("count", 0)
+        return count, f"检出 {count} 个LED数字表"
     if module_id == "analog_meter":
         meters = result.get("meters")
         count = len(meters) if isinstance(meters, list) else 0
         return count, f"识别到 {count} 个指针表" if count else "未检测到指针表"
-    if module_id == "coal_rule":
-        present = result.get("present")
-        return present, "编号命中：有煤堆" if present else "编号未命中：无煤堆"
-    if module_id in {"foreign_object", "cloth_rule"}:
-        present = result.get("present")
-        return present, "检测到异物/彩布" if present else "未检测到异物/彩布"
-    if module_id == "indicator_lights":
-        red = result.get("red") if isinstance(result.get("red"), Mapping) else {}
-        green = result.get("green") if isinstance(result.get("green"), Mapping) else {}
-        red_on = red.get("on")
-        green_on = green.get("on")
-        display = (
-            f"红{'亮' if red_on else '灭'}/绿{'亮' if green_on else '灭'}"
-        )
-        return {"red": red_on, "green": green_on}, display
     for field in ("raw_text", "number", "value", "present"):
         if result.get(field) is not None:
             value = result[field]

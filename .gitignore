@@ -12,6 +12,7 @@ dist/
 
 # Virtual environments
 .venv/
+.venv-workbench/
 venv/
 env/
 ENV/

@@ -1,5 +1,6 @@
 {
   "dataset_root": "sample/编号",
+  "labels": [1, 2, 3, 4, 5],
   "extensions": [".jpg", ".jpeg", ".png"],
   "exclude": []
 }

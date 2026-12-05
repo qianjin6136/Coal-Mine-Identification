@@ -133,6 +133,13 @@ def create_app() -> FastAPI:
         except InspectionError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/v1/offline-batches/{batch_id}/heat-sources/{sample_key}")
+    def heat_source_image(batch_id: str, sample_key: str) -> FileResponse:
+        path = service.repository.heat_source_image_path(batch_id, sample_key)
+        if path is None or not path.is_file():
+            raise HTTPException(status_code=404, detail="heat source image not found")
+        return FileResponse(path, media_type="image/png")
+
     @app.patch("/api/v1/offline-batches/{batch_id}/manual-readings")
     def update_offline_batch_readings(
         batch_id: str,
