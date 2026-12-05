@@ -4,6 +4,7 @@
 
 # Training / validation sample images (large local assets)
 /sample/
+/training_input/
 
 # Ultralytics / detector caches under data/
 /data/
