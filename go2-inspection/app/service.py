@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from threading import RLock
 from typing import Any, Callable, Mapping, Sequence, TYPE_CHECKING
 
@@ -15,6 +14,7 @@ from .result_summary import build_recognition_summary
 from .runtime_settings import RuntimeSettingsManager
 from .station_numbers import is_allowed_station_number
 from .storage import CaptureRepository
+from .thermal_analysis import THERMAL_THRESHOLD_C
 
 if TYPE_CHECKING:
     from .offline_import import OfflineBatchManager
@@ -93,20 +93,6 @@ class InspectionService:
         """删除一条巡检任务及其关联文件。"""
 
         return self.repository.delete_capture(capture_id)
-
-    def reset_visual_sequence(self, batch_id: str) -> None:
-        with self._runtime_lock:
-            self.pipeline.reset_visual_sequence(batch_id)
-
-    def restore_capture_sequence(self, batch_id: str, capture_id: str, capture: Mapping[str, Any]) -> None:
-        """批次续跑时重放已处理抓拍的编号牌结果。"""
-
-        station = ((capture.get("result") or {}).get("modules") or {}).get("station_number")
-        if not station or station.get("number") != 5:
-            return
-        metadata = self.repository.get_metadata(capture_id)
-        with self._runtime_lock:
-            self.pipeline.observe_station_number(replace(metadata, batch_id=batch_id), station)
 
     def list_offline_batches(self) -> dict[str, Any]:
         if self.offline_batches is None:
@@ -560,11 +546,9 @@ class InspectionService:
             }
             if self.pipeline.module_registry is not None:
                 result["modules"] = self.pipeline.module_registry.describe(
-                    detector_configured=self.pipeline.detector.configured
+                    detector_configured=self.pipeline.detector.configured,
+                    supported_types=getattr(self.pipeline.detector, "supported_types", None),
                 )
-                result["visual_sequence"] = {
-                    "switch_number": 5,
-                }
         return result
 
     def get_runtime_settings(self) -> dict[str, Any]:
@@ -573,7 +557,8 @@ class InspectionService:
         with self._runtime_lock:
             module_status = (
                 self.pipeline.module_registry.describe(
-                    detector_configured=self.pipeline.detector.configured
+                    detector_configured=self.pipeline.detector.configured,
+                    supported_types=getattr(self.pipeline.detector, "supported_types", None),
                 )
                 if self.pipeline.module_registry is not None
                 else {}
@@ -585,13 +570,10 @@ class InspectionService:
                     "max_image_bytes": self.max_image_bytes,
                     "station_number_min": 1,
                     "station_number_max": 5,
+                    "thermal_threshold_c": THERMAL_THRESHOLD_C,
                 },
                 "module_status": module_status,
             }
-            if self.pipeline.module_registry is not None:
-                payload["visual_sequence"] = {
-                    "switch_number": 5,
-                }
             if self._inference_status_provider is not None:
                 payload["inference"] = dict(self._inference_status_provider())
             return payload

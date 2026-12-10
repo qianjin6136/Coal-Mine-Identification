@@ -92,10 +92,10 @@ def main() -> None:
                 }
             )
             result = pipeline.process(metadata, [source])
-            if module_id != "belt_number" or result.modules["visual_sequence"].get("next_phase") == "facility":
+            if module_id != "belt_number" or result.modules["station_number"]["status"] == "confirmed":
                 break
         else:
-            raise RuntimeError(f"{directory} 无可用验证样本或未确认编号牌 5")
+            raise RuntimeError(f"{directory} 无可用验证样本或未确认数字标牌编号")
         evidence = args.output / f"{module_id}.jpg"
         with Image.open(str(result.annotated_image)) as annotated:
             annotated.convert("RGB").save(evidence, quality=90)

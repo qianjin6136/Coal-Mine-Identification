@@ -27,6 +27,7 @@ from .errors import (
     ReportNotReadyError,
 )
 from .factory import build_service
+from .reporting import render_report_preview
 from .ui import inspection_ui_html
 
 
@@ -53,6 +54,10 @@ def create_app() -> FastAPI:
     @app.get("/ui", response_class=HTMLResponse)
     def ui() -> str:
         return inspection_ui_html()
+
+    @app.get("/ui/report-preview", response_class=HTMLResponse)
+    def report_preview() -> HTMLResponse:
+        return HTMLResponse(render_report_preview())
 
     @app.get("/api/v1/runtime-settings")
     def get_runtime_settings() -> dict[str, object]:

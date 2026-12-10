@@ -8,13 +8,37 @@
   "digital_meter": {
     "id": "digital_meter",
     "type": "digital_meter",
-    "name_cn": "LED数字表",
+    "name_cn": "数字表",
     "train": true
   },
   "station_marker": {
     "id": "station_marker",
     "type": "station_marker",
-    "name_cn": "编号牌",
+    "name_cn": "数字标牌",
+    "train": true
+  },
+  "speed_limit_sign": {
+    "id": "speed_limit_sign",
+    "type": "speed_limit_sign",
+    "name_cn": "限速标识",
+    "train": true
+  },
+  "temperature_sign": {
+    "id": "temperature_sign",
+    "type": "temperature_sign",
+    "name_cn": "温度标识",
+    "train": true
+  },
+  "obstacle": {
+    "id": "obstacle",
+    "type": "obstacle",
+    "name_cn": "障碍物",
+    "train": true
+  },
+  "crack_warning": {
+    "id": "crack_warning",
+    "type": "crack_warning",
+    "name_cn": "当心安全（裂缝）",
     "train": true
   }
 }

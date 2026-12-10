@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 MODULE_NAMES = {
-    "station_number": "编号牌",
-    "digital_meter": "LED数字表",
+    "station_number": "数字标牌",
+    "digital_meter": "数字表",
     "analog_meter": "指针表",
 }
 
@@ -139,7 +139,7 @@ def _module_value(
         return number, f"{number} 号" if number is not None else "未识别成功"
     if module_id == "digital_meter":
         count = result.get("count", 0)
-        return count, f"检出 {count} 个LED数字表"
+        return count, f"检出 {count} 个数字表"
     if module_id == "analog_meter":
         meters = result.get("meters")
         count = len(meters) if isinstance(meters, list) else 0

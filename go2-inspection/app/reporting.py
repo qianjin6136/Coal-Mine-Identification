@@ -15,6 +15,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from .errors import ReportNotReadyError
 from .gas_analysis import classify_gas_channel, format_gas_sample_data
+from .modules.detection import DETECTION_ONLY_IDS
 from .station_numbers import is_allowed_station_number
 from .storage import CaptureRepository
 from .thermal_analysis import (
@@ -72,10 +73,15 @@ STATUS_PRECEDENCE = {
     STATUS_ABNORMAL: 3,
 }
 
+SUPPLEMENTAL_ITEMS = dict(zip(DETECTION_ONLY_IDS, (
+    "限速标识", "温度标识", "障碍物", "当心安全（裂缝）",
+)))
+
 ITEM_DEFINITIONS = (
-    ("heat_source", "热源识别"),
-    ("station_number", "编号牌"),
-    ("substation_led_meter", "LED数字表"),
+    *SUPPLEMENTAL_ITEMS.items(),
+    ("heat_source", "温度（数字标牌旁）"),
+    ("station_number", "数字标牌"),
+    ("substation_led_meter", "数字表"),
     ("pump_analog_meters", "指针表"),
     ("gas_ch4", "CH4"),
     ("gas_o2", "O2"),
@@ -223,8 +229,10 @@ def build_batch_report(
     sensor_samples = repository.sensor_samples_for_batch(batch_id)
     gas_summaries = summarize_gas_samples(sensor_samples)
     details.extend(_gas_assessments(gas_summaries))
-    thermal_analysis = analyze_thermal_samples(sensor_samples)
-    thermal_summary = _thermal_assessment(batch, sensor_samples, thermal_analysis)
+    thermal_analysis = analyze_thermal_samples(
+        sensor_samples, trigger_times=repository.thermal_trigger_times(batch_id)
+    )
+    thermal_summary = _thermal_assessment(batch, thermal_analysis)
     details.append(thermal_summary)
     details.extend(_thermal_event_assessments(thermal_analysis))
 
@@ -352,15 +360,21 @@ def summarize_gas_samples(samples: Sequence[Mapping[str, Any]]) -> list[GasSumma
         )
     return summaries
 
-def render_report_html(report: BatchReport, team_name: str, track_name: str) -> bytes:
+def render_report_html(
+    report: BatchReport, team_name: str, track_name: str, *, preview: bool = False,
+) -> bytes:
     """生成 UTF-8、自包含且保留现用项目原赛项序号的正式报告。"""
 
     rows: list[str] = []
-    for number, title in OFFICIAL_ITEMS.items():
-        item_ids = OFFICIAL_RESULT_ITEMS.get(number, ())
+    report_items = [
+        (str(number), title, OFFICIAL_RESULT_ITEMS.get(number, ()))
+        for number, title in OFFICIAL_ITEMS.items()
+    ] + [("—", label, (item_id,)) for item_id, label in SUPPLEMENTAL_ITEMS.items()]
+    for number, title, item_ids in report_items:
         assessments = [item for item in report.overview if item.item_id in item_ids]
         text = "；".join(
             f"{item.label}：{STATUS_LABELS[item.status]}，{item.result}"
+            + (f"（{item.basis}）" if item.status == STATUS_REVIEW and item.basis else "")
             for item in assessments
         )
         timestamp = next(
@@ -386,6 +400,8 @@ def render_report_html(report: BatchReport, team_name: str, track_name: str) -> 
         if "heat_source" not in item_ids:
             evidence_paths = evidence_paths[:3]
         images = "".join(_evidence_data_uri(path) for path in evidence_paths)
+        if preview and assessments and not images:
+            images = "<span class='note'>示意占位</span>"
         rows.append(
             "<tr>"
             f"<td>{number}</td><td>{escape(title)}</td>"
@@ -398,23 +414,71 @@ h1{margin:0 0 10px;font-size:26px} .meta{display:grid;grid-template-columns:repe
 .meta div{background:#f1f5f7;padding:9px 12px;border-radius:5px} table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{border:1px solid #9aa7b2;padding:7px;vertical-align:top} th{background:#173f5f;color:white} td:first-child{text-align:center;width:38px}
 td:nth-child(2){width:190px} td:nth-child(3){width:220px}.evidence{max-width:210px;max-height:150px;display:block;margin:0 0 5px}
-.note{margin-top:18px;color:#52616b;font-size:12px}@media print{body{margin:10mm}.evidence{max-width:180px}}
+ .note{margin-top:18px;color:#52616b;font-size:12px}@media print{body{margin:10mm}.evidence{max-width:180px}}
+ .preview-banner{background:#fff2d6;color:#783f00;padding:10px 12px;margin:12px 0;border-left:4px solid #bc750d}
 """
+    table_header = (
+        "<table><thead><tr><th>序号</th><th>项目名称</th><th>图像</th>"
+        "<th>文本数值/结果</th><th>时间戳</th></tr></thead><tbody>"
+    )
+    preview_banner = (
+        "<p class='preview-banner'><b>模拟报告 · 版式草案</b>　"
+        "示例数值和结论均为模拟，未使用真实巡检数据。</p>"
+        if preview else ""
+    )
     document = (
         "<!doctype html><html lang='zh-CN'><head><meta charset='UTF-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"<title>{escape(team_name)} 巡检报告</title><style>{css}</style></head><body>"
-        "<h1>煤矿机器人巡检报告</h1><div class='meta'>"
+        "<h1>煤矿机器人巡检报告</h1>"
+        f"{preview_banner}<div class='meta'>"
         f"<div><b>团队名称</b><br>{escape(team_name)}</div>"
         f"<div><b>所属赛道</b><br>{escape(track_name)}</div>"
         f"<div><b>报告时间</b><br>{escape(report.generated_at)}</div>"
-        "</div><table><thead><tr><th>序号</th><th>项目名称</th><th>图像</th>"
-        "<th>文本数值/结果</th><th>时间戳</th></tr></thead><tbody>"
-        + "".join(rows)
-        + "</tbody></table><p class='note'>未由本仓库实现或本批次无结果的项目按官方要求留空。"
+        "</div>"
+        + table_header + "".join(rows[:len(OFFICIAL_ITEMS)]) + "</tbody></table>"
+        + "<h2>补充视觉识别结果</h2>"
+        + table_header + "".join(rows[len(OFFICIAL_ITEMS):]) + "</tbody></table>"
+        + "<p class='note'>主表保留现用赛项原序号；补充视觉项目单独列出。"
+        "限速及温度标识的检出仅表示目标定位；数字标牌旁温度取配对热像的整帧最高温，"
+        f"超过 {THERMAL_THRESHOLD_C:g}℃ 记为异常。"
         "</p></body></html>"
     )
     return document.encode("utf-8")
+
+
+def render_report_preview() -> bytes:
+    """用固定样例生成与正式报告同版式的独立预览。"""
+    captured_at = "2026-12-10 10:21:08"
+    examples = (
+        ("speed_limit_sign", STATUS_NORMAL, "检出 1 块限速标识"),
+        ("temperature_sign", STATUS_NORMAL, "检出 1 块温度标识"),
+        ("obstacle", STATUS_ABNORMAL, "检出 1 处障碍物"),
+        ("crack_warning", STATUS_REVIEW, "检出裂缝相关目标，待人工核实"),
+        ("station_number", STATUS_NORMAL, "识别为 3 号"),
+        ("heat_source", STATUS_ABNORMAL, "标牌触发 2 次；匹配 2 帧；最高 48.60℃；超阈值 1 帧"),
+        ("substation_led_meter", STATUS_NORMAL, "读数 220.4 V"),
+        ("pump_analog_meters", STATUS_NORMAL, "0.32 / 0.34 / 0.31 MPa"),
+        ("gas_ch4", STATUS_NORMAL, "范围 0–2 %LEL"),
+        ("gas_o2", STATUS_NORMAL, "范围 20.8–21 %VOL"),
+        ("gas_co", STATUS_NORMAL, "范围 0–3 ppm"),
+        ("gas_h2s", STATUS_NORMAL, "范围 0–1 ppm"),
+    )
+    labels = dict(ITEM_DEFINITIONS)
+    assessments = [
+        Assessment(item_id, labels[item_id], status, result, "模拟数据", capture_time=captured_at)
+        for item_id, status, result in examples
+    ]
+    report = BatchReport(
+        batch_id="preview", batch_status="completed", generated_at="2026-12-10 10:24:00",
+        capture_time_start=captured_at, capture_time_end=captured_at,
+        capture_total=12, capture_succeeded=12, capture_failed=0, gas_row_count=24,
+        thermal_frame_count=12, overall_status=STATUS_ABNORMAL,
+        overview=assessments, details=assessments, gas_summaries=[],
+        thermal_summary=next(item for item in assessments if item.item_id == "heat_source"),
+    )
+    return render_report_html(report, "示例参赛队", "运输巷道、硐室设备智能巡检赛", preview=True)
+
 
 def render_gas_log_csv(report: BatchReport) -> bytes:
     """按树莓派当前中文七列格式导出独立气体日志。"""
@@ -458,6 +522,15 @@ def _assess_capture(capture: Mapping[str, Any]) -> list[Assessment]:
     facility_phase = sequence_phase in {None, "facility"}
 
     capture_assessments: list[Assessment] = []
+    for item_id, label in SUPPLEMENTAL_ITEMS.items():
+        matches = [item for item in objects if item.get("type") == item_id]
+        if matches:
+            status = STATUS_ABNORMAL if item_id in {"obstacle", "crack_warning"} else STATUS_NORMAL
+            capture_assessments.append(Assessment(
+                item_id, label, status, f"同帧检出 {len(matches)} 处", "可见光目标检测",
+                capture_id, capture_time, location, evidence_path=evidence,
+                manually_corrected=manual,
+            ))
     station_module = (
         modules.get("station_number") if isinstance(modules, Mapping) else None
     )
@@ -466,7 +539,7 @@ def _assess_capture(capture: Mapping[str, Any]) -> list[Assessment]:
         capture_assessments.append(
             Assessment(
                 "station_number",
-                "编号牌",
+                "数字标牌",
                 STATUS_NORMAL,
                 f"识别为 {station_number} 号",
                 (
@@ -487,9 +560,11 @@ def _assess_capture(capture: Mapping[str, Any]) -> list[Assessment]:
         capture_assessments.append(
             Assessment(
                 "station_number",
-                "编号牌",
+                "数字标牌",
                 STATUS_REVIEW,
-                "编号未识别成功",
+                ("已定位标牌，编号待复核" if any(
+                    item.get("type") == "station_marker" for item in objects
+                ) else "编号未识别成功"),
                 _module_reason(station_module, "没有可信的编号识别结果"),
                 capture_id,
                 capture_time,
@@ -812,52 +887,43 @@ def _gas_assessments(summaries: Sequence[GasSummary]) -> list[Assessment]:
 
 def _thermal_assessment(
     batch: Mapping[str, Any],
-    samples: Sequence[Mapping[str, Any]],
     analysis: ThermalAnalysis,
 ) -> Assessment:
     recorded = int(batch.get("thermal_frame_count") or 0)
-    stored = [
-        Path(str(sample["thermal_stored_path"]))
-        for sample in samples
-        if sample.get("thermal_stored_path")
-    ]
-    valid = sum(1 for path in stored if path.is_file())
-    missing = max(0, recorded - valid)
     result = (
-        f"已登记 {recorded} 帧；可访问 {valid} 帧；"
-        f"温度可读 {analysis.readable_count} 帧"
+        f"归档 {recorded} 帧；标牌触发 {analysis.trigger_count} 次；"
+        f"同时间匹配 {analysis.frame_count} 帧，温度可读 {analysis.readable_count} 帧"
     )
     if analysis.maximum_c is not None:
-        result += f"；批次最高温 {analysis.maximum_c:.2f}℃"
+        result += f"；匹配热像最高温 {analysis.maximum_c:.2f}℃"
     result += f"；热源图片 {len(analysis.events)} 张"
-    if missing:
-        result += f"；缺失 {missing} 帧"
+    if analysis.missing_match_count:
+        result += f"；{analysis.missing_match_count} 次触发无同时间热像"
     if analysis.events:
         status = STATUS_ABNORMAL
         basis = f"整帧最高温超过 {THERMAL_THRESHOLD_C:g}℃"
     elif (
-        not recorded
-        or not analysis.readable_count
+        not analysis.readable_count
         or analysis.unreadable_count
-        or missing
+        or analysis.missing_match_count
     ):
         status = STATUS_REVIEW
         basis = (
-            "未发现可用于分析的红外热像"
-            if not recorded
-            else "存在温度元数据不可读或归档文件缺失"
+            "未检测到数字标牌触发记录"
+            if not analysis.trigger_count
+            else "存在热像未匹配、文件不可用或温度不可读"
         )
     else:
         status = STATUS_NORMAL
         basis = f"全部可读热像最高温均未高于 {THERMAL_THRESHOLD_C:.2f}℃"
-    return Assessment("heat_source", "热源识别", status, result, basis)
+    return Assessment("heat_source", "温度（数字标牌旁）", status, result, basis)
 
 def _thermal_event_assessments(
     analysis: ThermalAnalysis,
 ) -> list[Assessment]:
     return [
         Assessment(
-            "heat_source", "热源识别", STATUS_ABNORMAL,
+            "heat_source", "温度（数字标牌旁）", STATUS_ABNORMAL,
             f"最高温 {event.maximum_c:.2f}℃", f"整帧最高温超过 {THERMAL_THRESHOLD_C:g}℃",
             capture_time=event.captured_at, evidence_path=event.image_path,
         )

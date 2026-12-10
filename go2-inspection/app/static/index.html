@@ -3,18 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="GO2 图片传输、识别参数调试与巡检结果复核工作台">
-  <title>GO2 图片传输与参数调试工作台</title>
+  <meta name="description" content="图片传输、识别参数调试与结果复核工作台">
+  <title>视觉识别与数据分析工作台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23173b60'/%3E%3Ccircle cx='15' cy='15' r='7.5' fill='none' stroke='white' stroke-width='3'/%3E%3Cpath d='M18.5 18.5 24 24' stroke='%2356b2bd' stroke-width='3.4' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/ui.css">
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand-lockup">
-        <div class="brand-mark" aria-hidden="true">G2</div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" focusable="false">
+            <circle cx="15" cy="15" r="8" fill="none" stroke="currentColor" stroke-width="3.2"/>
+            <path class="brand-mark-tail" d="M18.8 18.8 24.6 24.6" stroke-width="3.6" stroke-linecap="round"/>
+          </svg>
+        </div>
         <div>
-          <p class="eyebrow">GO2 VISION LAB</p>
-          <h1>图片传输与参数调试工作台</h1>
+          <p class="eyebrow">VISION LAB</p>
+          <h1>视觉识别与数据分析工作台</h1>
         </div>
       </div>
       <div class="topbar-actions">
@@ -31,13 +37,8 @@
       <section class="panel offline-batches-panel" aria-labelledby="offline-batches-title">
         <div class="panel-heading">
           <div>
-            <p class="section-kicker">01 · U 盘离线数据</p>
+            <p class="section-kicker">01 · 离线数据导入</p>
             <h2 id="offline-batches-title">导入树莓派完整巡检数据</h2>
-            <p>
-              将 U 盘根目录的 <code>gas / thermal / visible</code> 三个文件夹直接复制到
-              <code id="inbox-path">dataset_inbox</code>。导入时完成预检和气体/热像分析，确认后才会执行视觉检测；
-              检测结束并再次确认结果后才开放报告下载。
-            </p>
           </div>
           <button id="refresh-batches" class="button button-quiet compact" type="button">
             扫描收件箱
@@ -46,9 +47,6 @@
         <div id="offline-batch-list" class="offline-batch-list" aria-live="polite">
           <div class="batch-empty">正在扫描离线数据…</div>
         </div>
-        <p class="sensor-module-note">
-          气体与热像继续独立校验、归档并写入报告；可见光识别项目为编号牌、LED数字表和指针表。
-        </p>
       </section>
 
       <section class="workspace-grid" aria-label="参数设置">
@@ -81,7 +79,12 @@
           </div>
 
           <div class="settings-content-grid">
-            <div class="setting-list">
+            <div class="settings-group">
+              <div class="module-heading">
+                <strong>识别阈值 · 2 项</strong>
+                <span>拖动滑块调整，保存后生效</span>
+              </div>
+              <div class="setting-list">
               <label class="setting-control" for="detector-confidence">
                 <span>
                   <strong>检测置信度</strong>
@@ -98,21 +101,23 @@
                 <output id="fusion-iou-output">0.45</output>
                 <input id="fusion-iou" type="range" min="0" max="1" step="0.01" value="0.45">
               </label>
+              </div>
             </div>
 
-            <div class="modules-column">
+            <div class="modules-column settings-group">
               <div class="module-heading">
-                <strong>识别模块</strong>
-                <span>开关与就绪状态</span>
+                <strong>识别模块 · 8 项</strong>
+                <span>已启用 <b id="module-enabled-count">—</b> 项 · 开关与就绪状态</span>
               </div>
               <div id="module-list" class="module-list"></div>
               <p class="visual-sequence-note">
-                确认编号牌 5 后，从下一次抓拍开始识别 LED数字表和指针表。
+                七类可见光目标共用一个模型。检测到数字标牌后，才分析同一采集时间的红外热像；最高温超过 <span id="thermal-threshold">45</span>℃ 报警。
               </p>
             </div>
           </div>
 
           <div class="panel-actions settings-actions">
+            <a class="button button-quiet" href="/ui/report-preview" target="_blank" rel="noopener">查看模拟报告</a>
             <button id="reset-settings" class="button button-quiet" type="button">恢复默认值</button>
             <button id="save-settings" class="button button-primary" type="button">保存参数</button>
           </div>

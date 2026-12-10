@@ -1327,17 +1327,30 @@ class CaptureRepository:
                 (batch_id,),
             )
 
-    def heat_source_image_path(self, batch_id: str, sample_key: str) -> Path | None:
-        from .thermal_analysis import THERMAL_THRESHOLD_C
-
+    def thermal_trigger_times(self, batch_id: str) -> set[str]:
+        """只读取已完成抓拍的自动触发记录；人工读数不会开启红外分析。"""
         with self._connection() as connection:
-            row = connection.execute(
-                """SELECT thermal_stored_path FROM sensor_samples
-                   WHERE batch_id = ? AND sample_key = ? AND thermal_maximum_c > ?
-                   AND COALESCE(thermal_metadata_status, '') IN ('', 'valid')""",
-                (batch_id, sample_key, THERMAL_THRESHOLD_C),
-            ).fetchone()
-        return Path(row[0]) if row and row[0] else None
+            rows = connection.execute(
+                """SELECT c.capture_time FROM batch_capture_items AS i
+                   JOIN captures AS c ON c.capture_id = i.capture_id
+                   WHERE i.batch_id = ? AND i.status = 'succeeded' AND c.status = 'processed'
+                   AND json_extract(c.result_json, '$.modules.station_temperature.status') = 'triggered'""",
+                (batch_id,),
+            ).fetchall()
+        return {row[0] for row in rows}
+
+    def heat_source_image_path(self, batch_id: str, sample_key: str) -> Path | None:
+        from .thermal_analysis import analyze_thermal_samples
+
+        analysis = analyze_thermal_samples(
+            self.sensor_samples_for_batch(batch_id),
+            trigger_times=self.thermal_trigger_times(batch_id),
+        )
+        return next(
+            (Path(event.image_path) for event in analysis.events
+             if event.sample_key == sample_key and event.image_path),
+            None,
+        )
 
     def sensor_samples_for_batch(self, batch_id: str) -> list[dict[str, Any]]:
         """按时间返回结构化传感器样本，供后续气体/热像模块直接消费。"""

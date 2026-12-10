@@ -7,13 +7,9 @@
 
 ## 当前技术路线
 
-1. 热源识别：读取热像 `thermal_stats_v1` 的整幅图最高温；最高温严格大于 45.0℃ 才记为异常，45.0℃本身正常。
-2. 编号牌：编号合法范围统一为 1～5。先检测编号牌，再识别其中数字。
-3. LED数字表：检测表框，支持人工录入读数。
-4. 指针表：定位表盘，支持人工录入三块表的读数。
-5. 气体探测：保存 CH4、O2、CO、H2S 中文七列日志，并在报告数据中汇总。
-
-机器人自主行走、泥泞/浅水/斜坡通过、夜视遥控、自动返航和人员/车辆跟随属于运动控制项目，不在本仓库实现范围。
+1. 可见光：限速标识、温度标识、障碍物、当心安全（裂缝）、数字标牌、数字表、指针表共用一个目标检测模型。七类联合权重待训练；编号和仪表读数可单独复核。
+2. 温度（数字标牌旁）：检测到数字标牌后，按相同采集时间匹配红外热像。读取热像 `thermal_stats_v1` 的整帧最高温，严格大于 45.0℃ 才记为异常。
+3. 气体探测：保存 CH4、O2、CO、H2S 中文七列日志，并在报告数据中汇总。
 
 ## 项目结构
 
@@ -60,32 +56,43 @@ data/
 
 ## 上位机安装
 
-GPU 模式需要 NVIDIA GPU。安装器读取 GPU 0 的驱动和计算能力，自动选择 cu118、cu126 或 cu130，不回退到 CPU。
+GPU 模式需要 NVIDIA GPU。 
+安装器读取 GPU 0 的驱动和计算能力，自动选择 cu118、cu126 或 cu130。
+
+### 上位机后端识别系统安装命令：
 
 Windows 11：
 
 ```powershell
 cd go2-inspection
 py -3.12 scripts/install.py
-.\scripts\start_server.ps1
 ```
 
-Ubuntu 22.04 / 24.04（GPU）：
+Ubuntu 22.04 / 24.04：
 
 ```bash
 cd go2-inspection
 bash scripts/install_ubuntu.sh
+```
+
+Windows11系统启动命令
+```angular2html
+.\scripts\start_server.ps1
+```
+
+Ubuntu系统启动命令
+```angular2html
 bash scripts/start_server.sh
 ```
+### 识别系统前端界面打开方式
+浏览器打开 `http://127.0.0.1:8000/ui` 。
 
-Ubuntu 24.04 本地工作台可使用项目默认的 `noop` 检测器，支持离线导入和人工复核。此模式跳过 YOLO 目标检测。请在 `go2-inspection` 目录运行以下命令（需要系统包 `python3.12-venv`）。
+#### Windows系统电脑快捷启动：
+找到项目文件夹目录，找到启动服务器.bat文件右键创建快捷方式，
+将快捷方式复制到桌面上，右键属性找到更改图标选择识别程序启动服务,ico，
+点击应用，之后启动时双击该快捷方式即可打开识别系统前端界面。
 
-```bash
-bash scripts/local_workbench.sh install
-bash scripts/local_workbench.sh start
-```
-
-浏览器打开 `http://127.0.0.1:8000/ui` 。完整说明见 [上位机部署与使用](go2-inspection/docs/%E9%83%A8%E7%BD%B2%E4%B8%8E%E4%BD%BF%E7%94%A8.md)。
+完整说明见 [上位机部署与使用](go2-inspection/docs/%E9%83%A8%E7%BD%B2%E4%B8%8E%E4%BD%BF%E7%94%A8.md)。
 
 ## 离线导入与报告
 
@@ -103,9 +110,9 @@ go2-inspection/dataset_inbox/
 - 可见光：`color_YYYYMMDD_HHMMSS_ffffff.jpg`
 - 热像：`thermal_YYYYMMDD_HHMMSS_ffffff_NNNNNN.png`，且包含 `thermal_stats_v1`
 - 气体：当前中文七列 CSV
-- 热源识别：每张整帧最高温超过 45℃ 的热像直接作为证据输出
 
-工作台流程为预检、确认识别、结果复核/人工修正、重跑、确认报告。视觉批次先进入编号阶段；确认编号 5 后，从下一次抓拍开始识别 LED数字表和指针表。
+工作台流程为预检、确认识别、结果复核/人工修正、重跑、确认报告。可见光模块从首帧并行识别；历史抓拍没有新红外触发记录时，须重新识别才能按新规则匹配热像。
+工作台的「查看模拟报告」可直接打开 `/ui/report-preview`，无需导入数据或设置队名。
 
 生成报告前必须在 `go2-inspection/configs/app.json` 填写：
 
@@ -123,7 +130,7 @@ go2-inspection/dataset_inbox/
 - `GET /api/v1/offline-batches/{batch_id}/report.html`
 - `GET /api/v1/offline-batches/{batch_id}/gas-log.csv`
 
-HTML 为 UTF-8、自包含内联样式，证据图使用 data URI，保留现用赛项的原序号，结果填入第 4、7～9、15 项。队名为空时报告接口返回 409。
+HTML 为 UTF-8、自包含内联样式，证据图使用 data URI，保留现用赛项的原序号，结果填入第 4、7～9、15 项。四个新增可见光目标在补充表列出。队名为空时正式报告接口返回 409。
 
 当前数据库和运行设置都有 schema 版本。遇到本届旧文件时，应先归档，再让程序初始化新文件；程序不会自动删除、改写或迁移旧数据。
 

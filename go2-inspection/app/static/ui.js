@@ -1,15 +1,25 @@
 "use strict";
 
 const MODULE_LABELS = {
-  station_number: "编号牌",
-  digital_meter: "LED数字表",
+  speed_limit_sign: "限速标识",
+  temperature_sign: "温度标识",
+  obstacle: "障碍物",
+  crack_warning: "当心安全（裂缝）",
+  station_number: "数字标牌",
+  station_temperature: "温度（数字标牌旁）",
+  digital_meter: "数字表",
   analog_meter: "指针表",
 };
 
 const MODULE_DESCRIPTIONS = {
-  station_number: "自动识别编号牌。",
-  digital_meter: "检测LED数字表并保留证据图。",
-  analog_meter: "自动检出三块指针表。",
+  speed_limit_sign: "可见光 · 定位限速牌",
+  temperature_sign: "可见光 · 定位温度标识",
+  obstacle: "可见光 · 定位通道障碍物",
+  crack_warning: "可见光 · 定位裂缝相关目标",
+  station_number: "可见光 · 定位标牌，编号单独读取",
+  station_temperature: "红外 · 标牌触发，同一采集时间配对",
+  digital_meter: "可见光 · 定位表框，保留复核证据",
+  analog_meter: "可见光 · 定位表盘，保留复核证据",
 };
 
 const STATUS_LABELS = {
@@ -38,6 +48,9 @@ const RECOGNITION_STATUS_LABELS = {
 };
 
 const REASON_LABELS = {
+  visual_model_unavailable: "当前推理模式无可用的对应类别模型",
+  station_marker_disabled: "数字标牌模块已停用，无法触发红外",
+  thermal_needs_synced_marker: "等待数字标牌检测结果与同时间热像",
   no_confirmed_station_number_readings: "没有获得可信的编号牌读数",
   station_number_confidence_below_threshold: "编号候选置信度低于阈值",
   multi_frame_station_numbers_do_not_agree: "多帧编号牌结果不一致",
@@ -207,7 +220,8 @@ function offlineBatchCard(batch) {
         ? `按通道汇总：有效记录 ${gasAnalysis.normal_count || 0}，报警记录 ${gasAnalysis.abnormal_count || 0}`
         : "导入后按气体通道独立汇总有效读数与报警状态",
     ),
-    batchMetric("红外热像", String(batch.thermal_frame_count || 0), "最高温 > 45℃ 时输出热源图片"),
+    batchMetric("红外热像", String(batch.thermal_frame_count || 0),
+      `归档帧数 · 已匹配 ${batch.thermal_matched_count || 0} · 触发未匹配 ${batch.thermal_missing_match_count || 0}`),
   );
   card.appendChild(metrics);
 
@@ -577,6 +591,7 @@ function renderRuntimeSettings(payload) {
   renderInferenceMode(payload);
   setRangeValue("detector-confidence", current.detector.confidence);
   setRangeValue("fusion-iou", current.pipeline.fusion_iou);
+  byId("thermal-threshold").textContent = payload.limits.thermal_threshold_c;
   renderModules(current, payload.module_status);
   markSettingsSaved();
 }
@@ -598,6 +613,7 @@ function renderInferenceMode(payload) {
   gpuButton.title = gpu.available ? "切换到 NVIDIA GPU 模型识别" : (gpu.reason || "GPU 不可用");
 
   status.className = "";
+  status.title = "";
   if (state.switchingMode) {
     status.textContent = "正在切换推理模式，请稍候…";
   } else if (activeMode === "gpu") {
@@ -607,6 +623,7 @@ function renderInferenceMode(payload) {
   } else {
     status.textContent = `当前仅记录 · GPU 不可用：${gpu.reason || "环境未就绪"}`;
     status.className = "error";
+    status.title = status.textContent;
   }
 }
 
@@ -661,6 +678,7 @@ function renderModules(current, statuses) {
     const stateLabel = document.createElement("span");
     stateLabel.className = `module-state ${status.status}`;
     stateLabel.textContent = statusText(status.status);
+    stateLabel.title = reasonText(status.reason);
 
     const toggle = document.createElement("label");
     toggle.className = "switch";
@@ -670,17 +688,33 @@ function renderModules(current, statuses) {
     input.dataset.moduleId = moduleId;
     input.checked = Boolean(values[moduleId]);
     input.setAttribute("aria-label", `${label}开关`);
-    input.addEventListener("change", markSettingsDirty);
+    input.addEventListener("change", () => {
+      markSettingsDirty();
+      updateEnabledModuleCount();
+    });
     const track = document.createElement("span");
     toggle.append(input, track);
     row.append(name, stateLabel, toggle);
     list.appendChild(row);
   });
+  updateEnabledModuleCount();
+}
+
+function updateEnabledModuleCount() {
+  const counter = byId("module-enabled-count");
+  if (!counter) return;
+  const inputs = document.querySelectorAll("#module-list [data-module-id]");
+  const enabled = Array.from(inputs).filter((input) => input.checked).length;
+  counter.textContent = `${enabled}/${inputs.length}`;
 }
 
 function statusText(status) {
   return {
     ready: "就绪",
+    waiting_for_model: "待模型",
+    waiting_for_marker: "等待标牌触发",
+    triggered: "已触发热像匹配",
+    not_detected: "未检出",
     disabled: "已停用",
     unavailable: "不可用",
     unreadable: "未识别成功",
@@ -1337,10 +1371,14 @@ function moduleResultText(moduleId, result) {
   if (["unreadable", "unavailable"].includes(result.status)) {
     return `未识别成功${result.reason ? `：${reasonText(result.reason)}` : ""}`;
   }
+  if (result.status === "waiting_for_model") return reasonText(result.reason);
+  if (moduleId === "station_temperature") {
+    return result.status === "triggered" ? "温度结果见批次红外热像。" : "本次抓拍未检测到标牌。";
+  }
   if (moduleId === "station_number" && result.number !== null && result.number !== undefined) {
     return `最终结果：${result.number} 号`;
   }
-  if (moduleId === "digital_meter" && Number.isInteger(result.count)) return `检出 ${result.count} 个LED数字表`;
+  if (Number.isInteger(result.count)) return `检出 ${result.count} 个${MODULE_LABELS[moduleId]}`;
   const objects = result.objects ?? result.meters;
   if (Array.isArray(objects)) return `识别目标：${objects.length} 个`;
   const preferred = result.raw_text ?? result.number ?? result.value ?? result.present;

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, Sequence
+from typing import Any, Mapping, Protocol, Sequence
 
 from ..domain import CaptureMetadata
 
@@ -15,6 +15,7 @@ class ModuleContext:
     image_paths: Sequence[Path]
     objects: Sequence[dict[str, Any]]
     detector_configured: bool
+    supported_types: set[str] | None = None
 
 
 class InspectionModule(Protocol):

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -12,6 +11,7 @@ from .domain import CaptureMetadata, Detection, InspectionResult
 from .meters.analog import classify_pointer_status, angular_distance_deg
 from .meters.digital import majority_vote_readings
 from .meters.processor import MeterProcessor
+from .modules.detection import VISUAL_MODULE_TYPES
 from .modules.registry import ModuleRegistry
 
 
@@ -33,45 +33,17 @@ class InspectionPipeline:
         self.fusion_iou = fusion_iou
         self.meter_processor = meter_processor
         self.module_registry = module_registry
-        self._visual_sequence_states: dict[str, dict[str, Any]] = {}
-
-    def reset_visual_sequence(self, batch_id: str) -> None:
-        """批次开始或重试时，从编号优先阶段重新计时。"""
-
-        self._visual_sequence_states.pop(str(batch_id), None)
-
-    def observe_station_number(self, metadata: CaptureMetadata, station: object) -> bool:
-        """处理实时或已保存的编号结果，使续跑沿用同一切换条件。"""
-
-        if (
-            not isinstance(station, dict)
-            or station.get("status") != "confirmed"
-            or station.get("number") != 5
-        ):
-            return False
-        sequence = self._visual_sequence_for(metadata)
-        state = self._visual_sequence_states[sequence["key"]]
-        state.update(phase="facility", switch_reason="confirmed_station_5")
-        return True
 
     def process(
         self, metadata: CaptureMetadata, image_paths: Sequence[Path]
     ) -> InspectionResult:
         """逐帧检测后汇总目标，并基于首帧生成标注证据图。"""
 
-        sequence = self._visual_sequence_for(metadata)
-        phase = str(sequence["phase"])
-        allowed_types = (
-            {"station_marker"}
-            if phase == "station_number"
-            else {"digital_meter", "analog_meter"}
-        )
+        allowed_types = set(VISUAL_MODULE_TYPES.values())
         if self.module_registry is not None:
             for module in self.module_registry.modules:
                 if not module.config.get("enabled", True):
-                    allowed_types.discard(
-                        "station_marker" if module.module_id == "station_number" else module.module_id
-                    )
+                    allowed_types.discard(VISUAL_MODULE_TYPES.get(module.module_id, ""))
         frame_detections: list[list[Detection]] = []
         warnings: list[str] = []
         for frame_index, image_path in enumerate(image_paths):
@@ -86,7 +58,7 @@ class InspectionPipeline:
                 for item in detections
                 if item.type in allowed_types or item.class_id in allowed_types
             ]
-            if self.meter_processor is not None and phase == "facility":
+            if self.meter_processor is not None:
                 warnings.extend(
                     self.meter_processor.enrich_frame(
                         detections,
@@ -110,21 +82,11 @@ class InspectionPipeline:
                 image_paths,
                 objects,
                 detector_configured=self.detector.configured,
-                enabled_module_ids=(
-                    {"station_number"}
-                    if phase == "station_number"
-                    else {"digital_meter", "analog_meter"}
-                ),
+                supported_types=getattr(self.detector, "supported_types", None),
             )
             if self.module_registry is not None
             else {}
         )
-        sequence_result = dict(sequence)
-        station_result = modules.get("station_number")
-        if phase == "station_number" and self.observe_station_number(metadata, station_result):
-            sequence_result["next_phase"] = "facility"
-            sequence_result["switch_reason"] = "confirmed_station_5"
-        modules["visual_sequence"] = sequence_result
         objects = merge_module_detections(objects, modules)
 
         annotated_relative: str | None = None
@@ -148,31 +110,6 @@ class InspectionPipeline:
             warnings=warnings,
             annotated_image=annotated_relative,
         )
-
-    def _visual_sequence_for(self, metadata: CaptureMetadata) -> dict[str, Any]:
-        key = str(metadata.batch_id or f"live:{metadata.camera_id}")
-        captured_at = datetime.fromisoformat(
-            metadata.capture_time.replace("Z", "+00:00")
-        )
-        state = self._visual_sequence_states.get(key)
-        if state is None:
-            state = {
-                "phase": "station_number",
-                "started_at": captured_at,
-                "switch_reason": None,
-            }
-            self._visual_sequence_states[key] = state
-        elapsed = max(
-            0.0,
-            (captured_at - state["started_at"]).total_seconds(),
-        )
-        return {
-            "key": key,
-            "phase": state["phase"],
-            "elapsed_seconds": round(elapsed, 3),
-            "switch_number": 5,
-            "switch_reason": state.get("switch_reason"),
-        }
 
     def _location_text(self, station_id: str) -> str:
         station = self.stations.get(station_id, {})

@@ -213,12 +213,19 @@ class OfflineBatchManager:
     def _attach_sensor_analysis(self, batch: Mapping[str, Any]) -> dict[str, Any]:
         result = dict(batch)
         if result.get("sensor_status") == "completed":
-            samples = self.repository.sensor_samples_for_batch(str(result["batch_id"]))
+            batch_id = str(result["batch_id"])
+            samples = self.repository.sensor_samples_for_batch(batch_id)
             result["gas_analysis"] = analyze_gas_samples(samples)
+            thermal = analyze_thermal_samples(
+                samples, trigger_times=self.repository.thermal_trigger_times(batch_id)
+            )
+            result["thermal_trigger_count"] = thermal.trigger_count
+            result["thermal_matched_count"] = thermal.frame_count
+            result["thermal_missing_match_count"] = thermal.missing_match_count
             result["heat_sources"] = [
                 {"sample_key": event.sample_key, "maximum_c": event.maximum_c,
                  "captured_at": event.captured_at}
-                for event in analyze_thermal_samples(samples).events
+                for event in thermal.events
             ]
         return result
 
@@ -242,18 +249,11 @@ class OfflineBatchManager:
                 except Exception as exc:
                     self.repository.mark_sensor_import_failed(batch_id, str(exc))
 
-            self.inspection_service.reset_visual_sequence(batch_id)
             for item in self.repository.get_offline_batch(batch_id)["items"]:
                 if self._stop_event.is_set():
                     self.repository.requeue_running_offline_batch(batch_id)
                     return True
                 if item["status"] != "pending":
-                    if item["status"] == "succeeded" and item.get("capture_id"):
-                        capture_id = str(item["capture_id"])
-                        if self.repository.capture_exists(capture_id):
-                            self.inspection_service.restore_capture_sequence(
-                                batch_id, capture_id, self.repository.get_capture(capture_id)
-                            )
                     continue
                 relative_path = str(item["relative_path"])
                 self.repository.update_offline_item(
@@ -286,10 +286,6 @@ class OfflineBatchManager:
                         if existing["status"] != "processed":
                             self.inspection_service.reprocess_capture(
                                 package.metadata.capture_id
-                            )
-                        else:
-                            self.inspection_service.restore_capture_sequence(
-                                batch_id, package.metadata.capture_id, existing
                             )
                     else:
                         self.inspection_service.ingest_capture(

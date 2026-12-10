@@ -1,4 +1,8 @@
 {
+  "speed_limit_sign": {"enabled": true},
+  "temperature_sign": {"enabled": true},
+  "obstacle": {"enabled": true},
+  "crack_warning": {"enabled": true},
   "station_number": {
     "enabled": true,
     "training_enabled": true,
@@ -10,6 +14,7 @@
     "allow_full_frame_fallback": false,
     "minimum_frame_confidence": 0.46
   },
+  "station_temperature": {"enabled": true},
   "digital_meter": {"enabled": true},
   "analog_meter": {
     "enabled": true,

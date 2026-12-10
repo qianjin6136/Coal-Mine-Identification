@@ -55,6 +55,9 @@ class UltralyticsDetector:
         self.class_config = class_config
         self.confidence = confidence
         self.device = device
+        names = self.model.names
+        model_names = names.values() if isinstance(names, Mapping) else names
+        self.supported_types = {self._configured_type(str(name)) for name in model_names}
 
     def detect(
         self,
