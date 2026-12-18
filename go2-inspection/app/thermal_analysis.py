@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 import math
-from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .errors import ValidationError
@@ -44,8 +43,6 @@ class ThermalAnalysis:
     unreadable_count: int
     maximum_c: float | None
     events: tuple[ThermalEvent, ...]
-    trigger_count: int = 0
-    missing_match_count: int = 0
 
 
 def parse_thermal_stats(
@@ -102,32 +99,20 @@ def parse_thermal_stats(
 def analyze_thermal_samples(
     samples: Sequence[Mapping[str, Any]],
     *,
-    trigger_times: set[str],
     threshold_c: float = THERMAL_THRESHOLD_C,
 ) -> ThermalAnalysis:
-    """只分析与可见光触发时间完全匹配的热像。"""
+    """按整帧最高温逐张输出热源证据。"""
 
-    triggers = {_parse_timestamp(value) for value in trigger_times}
-    matched_times: set[datetime] = set()
-    frame_count = 0
+    thermal_rows = [sample for sample in samples if sample.get("thermal_stored_path")]
     readable: list[tuple[Mapping[str, Any], float, datetime]] = []
-    for sample in samples:
-        if not sample.get("thermal_stored_path"):
+    for sample in thermal_rows:
+        maximum = _optional_finite_float(sample.get("thermal_maximum_c"))
+        metadata_status = str(sample.get("thermal_metadata_status") or "")
+        if maximum is None or metadata_status not in {"", "valid"}:
             continue
         try:
             captured_at = _parse_timestamp(sample.get("captured_at"))
         except ValidationError:
-            continue
-        if captured_at not in triggers:
-            continue
-        matched_times.add(captured_at)
-        frame_count += 1
-        maximum = _optional_finite_float(sample.get("thermal_maximum_c"))
-        metadata_status = str(sample.get("thermal_metadata_status") or "")
-        if (
-            maximum is None or metadata_status not in {"", "valid"}
-            or not Path(str(sample["thermal_stored_path"])).is_file()
-        ):
             continue
         readable.append((sample, maximum, captured_at))
 
@@ -148,13 +133,11 @@ def analyze_thermal_samples(
 
     maximum_values = [item[1] for item in readable]
     return ThermalAnalysis(
-        frame_count=frame_count,
+        frame_count=len(thermal_rows),
         readable_count=len(readable),
-        unreadable_count=frame_count - len(readable),
+        unreadable_count=len(thermal_rows) - len(readable),
         maximum_c=max(maximum_values) if maximum_values else None,
         events=tuple(candidates),
-        trigger_count=len(triggers),
-        missing_match_count=len(triggers - matched_times),
     )
 
 

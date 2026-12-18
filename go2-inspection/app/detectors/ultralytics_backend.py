@@ -8,6 +8,7 @@ from typing import Any, Mapping
 
 from ..domain import BoundingBox, CaptureMetadata, Detection
 from ..errors import ConfigurationError
+from ..image_io import read_bgr_image
 
 
 class UltralyticsDetector:
@@ -55,9 +56,6 @@ class UltralyticsDetector:
         self.class_config = class_config
         self.confidence = confidence
         self.device = device
-        names = self.model.names
-        model_names = names.values() if isinstance(names, Mapping) else names
-        self.supported_types = {self._configured_type(str(name)) for name in model_names}
 
     def detect(
         self,
@@ -89,9 +87,27 @@ class UltralyticsDetector:
             if not class_indexes:
                 return []
             predict_options["classes"] = class_indexes
-        predictions = self.model.predict(
-            **predict_options,
-        )
+        detections = self._predict(predict_options, frame_index)
+        # Preserve fine crack detail in tall or wide tunnel photographs.
+        if allowed_types is None or "crack" in allowed_types:
+            image = read_bgr_image(image_path)
+            if image is not None:
+                height, width = image.shape[:2]
+                long_edge, short_edge = max(height, width), min(height, width)
+                if long_edge > 1.8 * short_edge:
+                    indexes = [int(i) for i, name in self.model.names.items() if self._configured_type(name) == "crack"]
+                    if indexes:
+                        step = max(1, short_edge // 2)
+                        starts = sorted(set(range(0, long_edge - short_edge + 1, step)) | {long_edge - short_edge})
+                        for start in starts:
+                            tile = image[start:start+short_edge] if height > width else image[:, start:start+short_edge]
+                            options = {**predict_options, "source": tile, "classes": indexes}
+                            offset = (0, start) if height > width else (start, 0)
+                            detections.extend(self._predict(options, frame_index, offset))
+        return self._deduplicate(detections)
+
+    def _predict(self, options, frame_index, offset=(0, 0)) -> list[Detection]:
+        predictions = self.model.predict(**options)
         detections: list[Detection] = []
         if not predictions:
             return detections
@@ -111,13 +127,33 @@ class UltralyticsDetector:
                     type=str(config.get("type", model_name.split("_", 1)[0])),
                     class_id=class_id,
                     class_cn=class_cn,
-                    bbox=BoundingBox.from_sequence(box.xyxy[0].tolist()),
+                    bbox=BoundingBox.from_sequence([value + offset[index % 2] for index, value in enumerate(box.xyxy[0].tolist())]),
                     confidence=confidence,
                     attributes=attributes,
                     source_frame=frame_index,
                 )
             )
         return detections
+
+    @staticmethod
+    def _deduplicate(detections: list[Detection]) -> list[Detection]:
+        def area(box):
+            return (box.x2 - box.x1) * (box.y2 - box.y1)
+
+        # Prefer the more complete crack extent where overlapping tiles saw it.
+        cracks = sorted((item for item in detections if item.type == "crack"),
+                        key=lambda item: area(item.bbox) * item.confidence, reverse=True)
+        kept = []
+        for item in cracks:
+            box = item.bbox
+            for other in kept:
+                b = other.bbox
+                overlap = max(0, min(box.x2, b.x2) - max(box.x1, b.x1)) * max(0, min(box.y2, b.y2) - max(box.y1, b.y1))
+                if overlap / min(area(box), area(b)) >= .45:
+                    break
+            else:
+                kept.append(item)
+        return [item for item in detections if item.type != "crack"] + kept
 
     def _configured_type(self, model_name: str) -> str:
         config = self.class_config.get(model_name, {})

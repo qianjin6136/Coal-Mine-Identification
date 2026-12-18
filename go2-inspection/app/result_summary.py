@@ -5,9 +5,11 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 MODULE_NAMES = {
-    "station_number": "数字标牌",
-    "digital_meter": "数字表",
+    "station_number": "编号牌",
+    "digital_meter": "LED数字表",
     "analog_meter": "指针表",
+    "crack": "裂缝",
+    "indicator_lights": "指示灯",
 }
 
 _PRIMARY_PRIORITY = {
@@ -55,6 +57,16 @@ def build_recognition_summary(
             class_id = str(
                 raw_object.get("class") or raw_object.get("type") or "unknown"
             )
+            value = class_id
+            display = label
+            if raw_object.get("type") == "digital_meter":
+                value = raw_object.get("value")
+                display = str(raw_object.get("raw_text") or "读数未确认")
+            elif raw_object.get("type") == "indicator_lights":
+                colors = {"red": "红色故障灯", "yellow": "黄色预警灯", "green": "绿色运行灯"}
+                states = {"on": "亮", "off": "灭", "uncertain": "状态不确定"}
+                value = raw_object.get("status")
+                display = colors.get(raw_object.get("color"), label) + " " + states.get(value, "未知")
             items.append(
                 {
                     "source_kind": detector_source["kind"],
@@ -64,8 +76,8 @@ def build_recognition_summary(
                     "raw_status": "manually_confirmed" if manually_corrected else "detected",
                     "result_type": str(raw_object.get("type") or class_id),
                     "label": label,
-                    "value": class_id,
-                    "display_value": label,
+                    "value": value,
+                    "display_value": display,
                     "confidence": _confidence(raw_object.get("confidence")),
                     "reason": None,
                 }
@@ -138,8 +150,11 @@ def _module_value(
         number = result.get("number")
         return number, f"{number} 号" if number is not None else "未识别成功"
     if module_id == "digital_meter":
+        readings = result.get("readings", [])
+        return readings, "、".join(str(value) for value in readings) or "读数未确认"
+    if module_id in {"crack", "indicator_lights"}:
         count = result.get("count", 0)
-        return count, f"检出 {count} 个数字表"
+        return count, f"检出 {count} 个{MODULE_NAMES[module_id]}"
     if module_id == "analog_meter":
         meters = result.get("meters")
         count = len(meters) if isinstance(meters, list) else 0

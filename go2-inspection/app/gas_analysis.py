@@ -179,6 +179,9 @@ def _channel_status_from_error(error: str, channel: str) -> str | None:
     if not error:
         return None
     label = GAS_CHANNELS[channel]
+    # 树莓派的软件阈值提示与硬件状态字共用中文 CSV 的“状态”栏。
+    if re.search(rf"(?i)(?:^|[；;])\s*{re.escape(label)}(?:超限|低氧(?:提示)?|富氧)[：:]", error):
+        return "alarm"
     status_match = re.search(
         rf"(?i)(?:^|[；;])\s*{re.escape(label)}状态[：:]\s*([a-z_]+)",
         error,

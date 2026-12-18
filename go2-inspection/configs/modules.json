@@ -1,12 +1,14 @@
 {
-  "speed_limit_sign": {"enabled": true},
-  "temperature_sign": {"enabled": true},
-  "obstacle": {"enabled": true},
-  "crack_warning": {"enabled": true},
   "station_number": {
-    "enabled": true,
+    "enabled": false,
     "training_enabled": true,
-    "allowed_numbers": [1, 2, 3, 4, 5],
+    "allowed_numbers": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
     "samples_path": "configs/station_number_samples_v2.json",
     "model_path": "runtime_data/models/station_number_templates_v2.npz",
     "recognition_mode": "image_classifier",
@@ -14,12 +16,20 @@
     "allow_full_frame_fallback": false,
     "minimum_frame_confidence": 0.46
   },
-  "station_temperature": {"enabled": true},
-  "digital_meter": {"enabled": true},
-  "analog_meter": {
+  "digital_meter": {
     "enabled": true,
+    "model_path": "runtime_data/models/tunnel_digits.npz"
+  },
+  "analog_meter": {
+    "enabled": false,
     "training_enabled": true,
     "allow_image_fallback": false,
     "mode": "detect_only"
+  },
+  "crack": {
+    "enabled": true
+  },
+  "indicator_lights": {
+    "enabled": true
   }
 }

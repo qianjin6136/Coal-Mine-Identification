@@ -1,24 +1,26 @@
-"""USB 可见光相机单张彩色抓拍与扁平目录存储。"""
+"""USB 相机连续抓拍，按独立时间间隔保存照片。"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 import os
 from pathlib import Path
+import time
 from typing import Any
 from uuid import uuid4
 
 
 @dataclass(frozen=True)
 class VisibleCaptureResult:
-    """一次 USB 相机抓拍的保存结果。"""
+    """当前帧可直接预览，只有成功存档的帧才有文件路径。"""
 
     capture_id: str
     timestamp: datetime
     package_path: Path | None
     image_paths: tuple[Path, ...] = ()
     errors: tuple[str, ...] = ()
+    jpeg: bytes | None = field(default=None, repr=False, compare=False)
 
 
 class UsbCamera:
@@ -29,7 +31,7 @@ class UsbCamera:
         device: int | str = 0,
         width: int = 1920,
         height: int = 1080,
-        fps: float = 30.0,
+        fps: float = 10.0,
         quality: int = 95,
     ) -> None:
         self.device = device
@@ -106,10 +108,20 @@ class UsbCamera:
 
 
 class VisiblePackageWriter:
-    """把所有彩色照片直接保存到同一个 data/visible 目录。"""
+    """按相机分目录保存；旧调用仍支持扁平目录。"""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self, root: Path, station_id: str = "", camera_id: str = "raspberry_pi_usb",
+        *, channel: str | None = None,
+    ) -> None:
+        # station_id 和 camera_id 保留在参数中，以兼容现有 cli.py 的调用。
         self.directory = Path(root) / "visible"
+        if channel is not None:
+            if channel not in ("rgb1", "rgb2"):
+                raise ValueError("未知 RGB 通道")
+            self.directory /= channel
+        self.station_id = station_id
+        self.camera_id = camera_id
 
     def write(
         self,
@@ -123,8 +135,11 @@ class VisiblePackageWriter:
         capture_id = f"color_{timestamp:%Y%m%d_%H%M%S_%f}"
         final_path = self.directory / f"{capture_id}.jpg"
 
-        if final_path.exists():
-            raise FileExistsError(f"同一微秒的可见光照片已存在：{final_path.name}")
+        # 微秒时间戳通常不会重复；仍保留冲突保护，避免覆盖已有照片。
+        suffix = 1
+        while final_path.exists():
+            final_path = self.directory / f"{capture_id}_{suffix:02d}.jpg"
+            suffix += 1
 
         temporary_path = self.directory / f".{final_path.name}.{uuid4().hex}.tmp"
         try:
@@ -141,26 +156,50 @@ class VisiblePackageWriter:
             timestamp=timestamp,
             package_path=final_path,
             image_paths=(final_path,),
+            jpeg=color_jpeg,
         )
 
 
 class VisibleCameraLogger:
     """协调 USB 相机和照片写入；抓拍失败不终止其他传感器。"""
 
-    def __init__(self, camera: UsbCamera, writer: VisiblePackageWriter) -> None:
+    def __init__(
+        self, camera: UsbCamera, writer: VisiblePackageWriter, *, save_interval: float = 2.0,
+    ) -> None:
+        if save_interval <= 0:
+            raise ValueError("RGB 存档间隔必须大于 0 秒")
         self.camera = camera
         self.writer = writer
+        self.save_interval = save_interval
+        self._next_save: float | None = None
 
     def capture(self, timestamp: datetime) -> VisibleCaptureResult:
+        now = time.monotonic()
+        capture_id = f"color_{timestamp:%Y%m%d_%H%M%S_%f}"
         try:
             color_jpeg = self.camera.capture_color_jpeg()
-            return self.writer.write(color_jpeg, timestamp)
         except Exception as error:
             return VisibleCaptureResult(
-                capture_id=f"color_{timestamp:%Y%m%d_%H%M%S_%f}",
+                capture_id=capture_id,
                 timestamp=timestamp,
                 package_path=None,
                 errors=(f"USB 彩色相机抓拍失败：{error}",),
+            )
+
+        # 首帧立即保存。按单调时钟调度，避免用帧数计时或在断线后集中补写。
+        if self._next_save is None:
+            self._next_save = now
+        if now < self._next_save:
+            return VisibleCaptureResult(capture_id, timestamp, None, jpeg=color_jpeg)
+        self._next_save += self.save_interval
+        if self._next_save <= now:
+            self._next_save = now + self.save_interval
+        try:
+            return self.writer.write(color_jpeg, timestamp)
+        except Exception as error:
+            return VisibleCaptureResult(
+                capture_id, timestamp, None, jpeg=color_jpeg,
+                errors=(f"RGB 照片保存失败：{error}",),
             )
 
     def close(self) -> None:

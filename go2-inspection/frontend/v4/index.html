@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=4,user-scalable=yes"><title>巡联智枢 AI · 山体与隧道数字场景 V4</title>
+<link rel="stylesheet" href="/static/v4/scene.css">
+<script defer src="/static/v4/map.js"></script>
+<script defer src="/static/v4/terrain.js"></script>
+<script defer src="/static/v4/renderer.js"></script>
+<script defer src="/static/v4/incidents.js"></script>
+<script defer src="/static/v4/panels.js"></script>
+<script defer src="/static/v4/projection.js"></script>
+<script defer src="/static/v4/sections.js"></script>
+<script defer src="/static/v4/navigation.js"></script>
+</head>
+<body><main id="app"><div id="stage"><div id="atlas" class="surface seen on"><canvas id="map" class="wall" aria-label="三峡专用公路区域二维路线图"></canvas><div id="poi"></div></div><div id="space" class="surface"><canvas class="wall" id="scene" aria-label="仙人溪 1 号隧道三维模型，可拖动旋转"></canvas></div></div><div class="shade"></div>
+<header><div class="brand"><svg viewBox="0 0 44 44" style="stroke-width:2.3"><path d="M3 33V21a19 19 0 0138 0v12l-6 4V21a13 13 0 00-26 0v16z" fill="#60e9df23" stroke="#63eee2"/><path d="M14 36l5-16m11 16l-5-16" stroke="#dbffff" stroke-width="3"/><path d="M22 33v-4m0-4v-1" stroke="#62e8db"/></svg>巡联智枢 <i>AI</i></div><div class="headtitle">隧道智能巡检中台</div><div class="headtools"><button class="demo" id="demo" title="演示设置与重置">演示数据</button><time id="clock"></time><button class="ico" data-icon="i" id="about" title="路线来源与建模说明" aria-label="路线来源与建模说明"></button><button class="ico" data-icon="full" id="full" aria-label="全屏" title="全屏"></button></div></header>
+<div id="intro"><div class="eyebrow two"><span data-icon="layers"></span>综合态势 <span class="sep">/</span> <strong>区域运行总览</strong></div><div class="eyebrow three" hidden><button id="back" class="back" data-icon="map">返回区域总览</button><span class="sep">/</span> 单隧道数字场景</div><h1 id="name">三峡专用公路</h1><div class="info two"><span>湖北 · 宜昌</span><span class="sep">|</span><span>全长 <b>28.64</b> km</span><span class="sep">|</span><span><b>5</b> 座隧道</span></div><div class="info three" hidden><span>三峡专用公路</span><span class="sep">|</span><span>约 <b>175</b> m</span><span class="sep">|</span>双洞四车道<span class="sep">|</span><button class="terrainNote" id="terrainInfo">示意地形</button></div></div>
+<div id="mode"><div class="seg two" id="layerMenu" hidden><button id="offline" class="current" data-icon="route">路线概化图</button><button data-icon="map" id="online">在线路网</button></div><div class="seg three" hidden><button id="cut" class="current" data-icon="cut">剖切</button><button id="solid" data-icon="box">完整外壳</button></div></div>
+<div id="dock"><div class="compass two" id="north">N<svg viewBox="0 0 34 38" style="stroke:none"><path d="M17 0L30 35L17 26 4 35Z" fill="#effaff"/><path d="M17 0L30 35L17 26Z" fill="#44b8de"/></svg></div><div class="group"><button id="zin" class="ico" title="放大" aria-label="放大" data-icon="plus"></button><button id="zout" class="ico" title="缩小" aria-label="缩小" data-icon="minus"></button><button id="reset" class="ico" title="还原视角" aria-label="还原视角" data-icon="focus"></button></div></div>
+<div id="mapbar" class="two"><div class="tile" id="assetIcon" data-icon="tunnel"></div><div class="asset"><strong id="picked"></strong><small id="desc"></small></div><button id="peek" class="secondary">事件详情</button><button class="primary" id="go"></button></div>
+<div id="sceneBar" class="three" hidden>
+<button class="bare" id="mountainView" data-icon="mount" title="复原山体与公路">山景</button>
+<button class="bare" id="sectionView" data-icon="cut" title="打开山体与隧道拱顶">剖切</button>
+<button class="bare" id="switchShell" data-icon="box" title="单独查看隧道模型">结构</button>
+<span class="rule"></span><button data-cam="1" class="bare" data-icon="tunnel">洞口</button><button data-cam="2" class="bare" data-icon="road">漫游</button><button id="rotate" class="bare" data-icon="spin">环绕</button></div>
+<div id="insideCtl" hidden><button id="play" data-icon="play">前进</button><input type="range" id="progress" aria-label="洞内位置" min="0" max="100" value="0" step=".1"><output id="travel">0%</output></div>
+<div id="foot"><div class="legend two"><span><i class="swatch"></i>三峡专用公路</span><span><i class="ok"></i>正常</span><span><i class="watch"></i>关注</span><span><i class="warn"></i>预警</span></div><div id="guide" class="hint three" hidden></div><button id="source" class="muted"></button><a id="osmCredit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap 贡献者</a></div>
+<div class="two board" id="board">
+<aside id="left" class="stack" aria-label="区域运行">
+<section class="module overview"><div class="mTitle"><span data-icon="tunnel"></span><h2>隧道运行态势</h2><small>共 5 座</small></div>
+<div class="hCount" id="counts"></div>
+<div id="tunnelList"></div>
+</section>
+<section class="module patrol"><div class="mTitle"><span data-icon="scan"></span><h2>今日巡检</h2><small>12 项任务</small></div>
+<div class="taskChart">
+<div class="ring"><svg viewBox="0 0 128 128" aria-hidden="true"><circle stroke="#254a6b" stroke-width="1.5" cx="64" cy="64" r="60" stroke-dasharray="1 4.23"/><circle cx="64" cy="64" r="49" stroke-width="9" stroke="#304d68"/>
+<circle cx="64" cy="64" r="49" stroke-width="9" stroke="#48a7ff" pathLength="120" stroke-dasharray="9 111" transform="rotate(182 64 64)" stroke-linecap="butt"/>
+<circle cx="64" cy="64" r="49" stroke-width="9" stroke="#50e4d5" pathLength="120" stroke-dasharray="89 31" transform="rotate(-90 64 64)" stroke-linecap="butt" style="filter:drop-shadow(0 0 5px #3cfde150)"/>
+<circle cx="64" cy="64" r="39" stroke-width="1" stroke="#3a87a766"/></svg><div><b>75<em>%</em></b><small>完成率</small></div></div>
+<div class="taskValues"><div><i></i>已完成<b>9</b></div><div><i></i>进行中<b>1</b></div><div><i></i>待执行<b>2</b></div></div>
+</div>
+<button class="rover" id="rover" title="查看当前巡检任务"><span class="botIcon" data-icon="bot"></span><span><strong>TRON1 · 01</strong><small>仙人溪 1 号隧道</small></span><span class="battery"><span><svg viewBox="0 0 26 14"><rect x="1" y="1" width="21" height="12" rx="2"/><path fill="currentColor" stroke="none" d="M4 4h12v6H4z"/><path d="M25 5v4"/></svg>82%</span><small>巡检中</small></span></button>
+</section>
+</aside>
+<aside id="right" class="stack" aria-label="事件与处置">
+<section class="module alerts"><div class="mTitle"><span data-icon="alarm"></span><h2>待办事件</h2><span id="pending"></span><button id="showAll" class="link">全部事件</button></div>
+<div id="alertList"></div>
+</section>
+<section class="module flows"><div class="mTitle"><span data-icon="chart"></span><h2>处置进度</h2><small>今日</small></div>
+<div class="hCount" id="closedCount"></div>
+<div class="stripes" id="stacked"></div>
+<div class="lineChart"><div class="graphTitle">近 7 日趋势 <span class="legend2"><i></i>事件<i></i>闭环</span></div><div id="historyPlot" aria-label="近七日事件及闭环趋势"></div></div>
+</section>
+</aside></div>
+<div class="two" id="tools2">
+<button class="mapTool" data-icon="layers" id="layerBtn" aria-expanded="false" aria-label="地图图层">图层</button>
+<button class="mapTool" id="immersive" title="收起或展开两侧面板" aria-label="收起面板" data-icon="wide">纯地图</button>
+</div>
+<div id="mobileTools" class="two"><button data-icon="scan" id="mobileL">运行态势</button><button data-icon="alarm" id="mobileR">事件处置</button></div>
+<button id="veil" aria-label="收起侧栏" hidden></button>
+<div id="ops" class="three" hidden>
+ <aside class="wing" id="sense" aria-label="现场感知">
+  <section class="module lens">
+   <div class="mTitle"><span data-icon="cam"></span><h2>机器人视角</h2><button id="videoSwitch" class="link" title="切换到本地视频或相机">模拟回放</button><button class="dismissWing" data-icon="close" aria-label="收起现场感知"></button></div>
+   <div id="monitor"><video id="camera" muted playsinline preload="none" poster="/static/media/poster.webp" src="/static/media/inspection.mp4"></video><div class="film"><span id="feedTag">右洞 · 126 m</span><span id="videoSpec">640 × 360</span></div><div class="reticle" id="detectBox" hidden><span>疑似裂缝</span></div><button id="maxVid" aria-label="放大视频" data-icon="full"></button></div>
+   <div id="mediaTools"><button id="runVideo" data-icon="play">回放</button><button id="shot" data-icon="shot">截图增强</button><button id="aiToggle" title="切换样例识别框" aria-label="切换识别框" aria-pressed="true" data-icon="scan">AI</button></div>
+  </section>
+  <section class="module unit">
+   <div class="mTitle"><span data-icon="bot"></span><h2>机器人状态</h2><button class="link" id="watchBot" data-icon="focus">跟随</button></div>
+   <div class="unitMain">
+   <div class="unitHead"><svg class="tron" viewBox="0 0 96 84" aria-label="双轮机器人示意"><defs><linearGradient id="chassis"><stop stop-color="#648caa"/><stop offset=".6" stop-color="#e1f1f8"/><stop offset="1" stop-color="#8daad2"/></linearGradient></defs>
+   <ellipse cx="46" cy="70" rx="43" ry="11" stroke="#4cd7dc55" fill="#1785bb18"/><ellipse cx="46" cy="70" rx="32" ry="8" stroke="#5de3ec6b" fill="#2381a617"/>
+   <g fill="none" stroke-linejoin="round"><path d="M26 27l-12 15 14 21M68 33 52 51l15 17" stroke="#172938" stroke-width="12"/><path d="M26 27l-12 15 14 21M68 33 52 51l15 17" stroke="url(#chassis)" stroke-width="8"/></g>
+   <g fill="#081829" stroke="#6487a5" stroke-width="2"><ellipse cx="27" cy="63" rx="8" ry="11"/><ellipse cx="68" cy="68" rx="9" ry="12"/><circle cx="15" cy="42" r="5"/><circle cx="53" cy="51" r="6"/></g>
+   <g stroke="#55f0dc"><ellipse cx="29" cy="63" rx="3.8" ry="6"/><ellipse cx="70" cy="68" rx="4" ry="6"/></g>
+   <path fill="url(#chassis)" d="m15 14 22-9 41 6 3 19-20 10-44-8z"/><path fill="#597a95" d="m61 24 19-10 1 16-20 10z"/><path fill="#0c2537" d="m15 17 45 7v11l-44-7z"/><path fill="#6adbe9" d="m26 21 21 3v4l-21-3z"/><path fill="#0a1e32" stroke="#699cb4" d="M39 3h17v8H39z"/><path stroke="#37e6de" stroke-width="2" d="M39 7h17"/></svg>
+   <div><b>TRON1 · 01</b><small id="unitState">巡检中 · 右洞</small></div>
+   <div class="cell"><svg viewBox="0 0 26 14"><rect x="1" y="1" width="21" height="12" rx="2"/><path fill="currentColor" stroke="none" d="M4 4h12v6H4z"/><path d="M25 5v4"/></svg>82%</div></div>
+   <div class="meterTxt"><span>本次巡检</span><strong id="unitAt">126 m</strong><span>/ 175 m</span></div><div class="stripes"><i id="unitFill"></i></div>
+   <div class="fine"><span>速度 0.6 m/s</span><span>通信正常</span><span id="unitPct">72%</span></div>
+   </div>
+  </section>
+  <section class="module climate">
+   <div class="mTitle"><span data-icon="wave"></span><h2>环境监测</h2><small>模拟数据</small></div>
+   <div id="sensors"></div>
+  </section>
+ </aside>
+ <aside class="wing" id="analyse" aria-label="巡检与事件">
+  <div id="rightMode"><button id="overviewTab" data-icon="layers">巡检概览</button><button id="caseTab" data-icon="alarm">事件分析 <i id="unread"></i></button><button class="dismissWing" data-icon="close" aria-label="收起巡检与事件"></button></div>
+  <div id="operations" class="rPanels">
+  <section class="module"><div class="mTitle"><span data-icon="scan"></span><h2>检测概况</h2><small>今日</small></div>
+   <div class="daily"><div class="hCount" id="findings"></div><button class="latest" id="latest"><span data-icon="crack"></span><span><b>疑似衬砌裂缝</b><small>右洞 · 112 m</small></span><i id="latestState"></i></button></div>
+  </section>
+  <section class="module"><div class="mTitle"><span data-icon="power"></span><h2>机电设备</h2><small>演示台账</small></div><div id="electric"></div></section>
+  <section class="module"><div class="mTitle"><span data-icon="time"></span><h2>巡检记录</h2><button id="allMine" class="link">查看记录</button></div><div id="myTrail"></div></section>
+  </div>
+  <div id="incidentMode" class="rPanels" hidden>
+  <section class="module detect"><div class="mTitle"><span data-icon="scan"></span><h2>AI 异常识别</h2><small>模拟结果</small></div>
+  <div class="identify">
+  <button id="caseZoom" title="查看异常位置"><span class="evidence"><img alt="模拟侧墙裂缝" id="evidence" src="/static/media/crack.webp"><i></i></span><span><b>疑似衬砌裂缝</b><small>右洞 · 112 m</small><small>置信度 <em>91.6%</em></small></span></button>
+  <div class="duo"><button id="goFault" data-icon="focus">三维定位</button><button id="enhance" data-icon="beam">检测增强</button></div></div>
+  </section>
+  <section class="module riskView"><div class="mTitle"><span data-icon="shield"></span><h2>风险研判</h2><button class="link" id="inspectRisk">查看依据</button></div><div id="riskCells"><div id="radar"></div><div><b id="riskName">待核实</b><small id="riskAdvice">建议复拍侧墙，核对接缝与历史影像。</small></div></div></section>
+  <section class="module processCase"><div class="mTitle"><span data-icon="file"></span><h2>联动处置</h2><button class="link" id="openLog">事件详情</button></div><div id="processBox"></div></section>
+  </div>
+ </aside>
+</div>
+<div id="sceneTools" class="three" hidden>
+ <button class="mapTool" data-icon="layers" id="showLayers" aria-expanded="false">图层</button>
+ <button class="mapTool" id="focusView" data-icon="wide">纯场景</button>
+ <div id="layer3" hidden></div>
+</div>
+<div id="spatial" class="three" hidden>
+ <svg id="tracking" preserveAspectRatio="none"><path id="pathLeft"/><path id="pathDone"/></svg>
+ <button id="botMark" class="worldTag good"><span id="botCall"></span><i></i></button>
+ <button id="archiveMark" class="worldTag normal"><span>历史水迹 · 53 m</span><i></i></button>
+ <button id="facilityMark" class="worldTag normal"><span id="facilityLabel">照明灯组</span><i></i></button>
+ <button id="envMark" class="worldTag good"><span>环境点 · 23.6 °C</span><i></i></button>
+</div>
+<div id="chain" class="three" hidden>
+<div class="chainHead"><span data-icon="road"></span><b>隧道里程</b><small id="selInfo">右洞 · 175 m</small><div id="sliceControl"><button id="sliceAuto" aria-label="播放山体复原" data-icon="play"></button><label for="sliceLevel">剖切</label><input type="range" id="sliceLevel" min="0" max="136" value="136" step="1"><output id="sliceNumber" for="sliceLevel">100%</output></div><span class="chainKey"><i></i>已巡检<i></i>未巡检</span></div>
+<div class="axis3"><div id="ticks"></div><div id="axisBase"></div><div id="axisDone"></div>
+<input aria-label="右洞里程定位" id="chainSlider" type="range" min="0" max="175" step="1" value="0">
+<button id="m53" title="左洞 53 米历史水迹" aria-label="历史水迹 53 米" data-icon="time"></button><button id="m112" title="疑似裂缝 112 米" aria-label="裂缝 112 米" data-icon="alarm"></button><button id="mBot" title="机器人位置" aria-label="机器人里程位置" data-icon="bot"></button><i id="carat" hidden></i></div>
+</div>
+<div id="pocket" class="three" hidden><button id="showSense" data-icon="cam">现场感知</button><button id="showOps" data-icon="alarm">巡检与事件</button></div>
+<dialog id="lab"><div class="dTop"><h2>检测增强</h2><button data-icon="close" aria-label="关闭检测增强" class="ico" id="labClose"></button></div><p id="labTitle"></p>
+<div id="comparePane"><canvas id="rawPic"></canvas><canvas id="newPic"></canvas><span>原图</span><span>增强</span><div id="splitRail"></div><input type="range" min="0" max="100" value="50" id="splitter" aria-label="原图与增强图分界"></div>
+<div class="param"><label for="boost">亮度</label><input id="boost" type="range" min="-50" max="80" value="32"><output id="expOut"></output><label for="contrast">对比度</label><input type="range" min="-30" max="100" value="42" id="contrast"><output id="conOut"></output></div>
+<div class="actions"><button id="original" class="secondary">保存原图</button><button id="processed" data-icon="save" class="primary">保存增强图</button></div></dialog>
+<dialog id="videoPanel"><div class="dTop"><h2>机器人视角</h2><button id="closeVideo" class="ico" data-icon="close" aria-label="关闭大画面"></button></div><div id="cinema"></div></dialog>
+<input type="file" accept="video/*" id="localVid" hidden>
+
+<div id="scenePins" class="three" hidden><button id="targetPin"><span id="pinTip"></span><i></i></button></div>
+<div class="three" id="sceneActions" hidden><button id="locate" data-icon="focus">定位裂缝</button><button id="process" data-icon="file">查看事件</button></div>
+<button id="skipFlight">跳过动画</button><div id="aerial" aria-hidden="true"><div class="targetHalo"><i></i><b></b></div><div id="flyTitle">仙人溪 1 号隧道</div></div>
+<dialog id="detail"><div class="dTop"><h2 id="dTitle"></h2><button id="dClose" class="ico" aria-label="关闭" data-icon="close"></button></div><div id="dBody"></div></dialog>
+
+<div id="toast" aria-live="polite" role="status"></div>
+<dialog id="refs"><h2>路线与模型说明 <button id="close" data-icon="close" aria-label="关闭说明" class="ico"></button></h2>
+<p><b>综合指挥 · 演示数据</b>巡检进度、机器人、处置记录和三维病害点均为模拟数据。所有操作只改变本次演示。点击顶部「演示数据」可以重置。</p><p><b>湖北宜昌 · 三峡专用公路</b>长江路至大象溪。从宜昌城区驶向坝区，依次经过仙人溪 1 号、仙人溪 2 号、碴盐山、木鱼槽和天柱山隧道。此处选用三峡专用公路，与邻近的 G348 分开标示。</p>
+<p><b>二维路线</b>离线图根据<a href="https://www.topchinatravel.com/pic/city/yichang/map/sanxiadaba-map-01.jpg" target="_blank" rel="noopener">三峡区域地图原图</a>和路线资料概化绘制，点位仅示相对顺序，地形纹理与支路作示意。在线路网按需向 OpenStreetMap 的 Overpass 服务请求区域公开路网。底图缺失时保留离线图。如不便接入在线服务，可直接参考上方地图原图。两种视图均不用于导航、现场定位或测量。</p>
+<p><b>仙人溪 1 号隧道</b>参考<a href="https://www.cypc.com.cn/sxjt/xwzx55/ttxw15/2024081103491678124/index.html" target="_blank" rel="noopener">三峡集团公开介绍</a>和<a href="https://www.ctg.com.cn/sxjt/xwzx55/zhxw23/2024081106004991768/index.html" target="_blank" rel="noopener">沿线隧道资料</a>，以双洞四车道为基础。约 175 米取自<a href="https://www.ilvda.com/wenzhang/b03310a0-155b-11ee-855a-b12db5a1500c" target="_blank" rel="noopener">公开导览</a>，待工程资料复核。山体、树木、洞口、坡度、接线公路和设施采用程序化示意建模，未使用实测高程、现场扫描或竣工图。拖动「剖切」滑杆可沿隧道逐段打开山体和拱顶，点击「山景」复原。「结构」可单独查看隧道外壳。</p>
+<button class="primary" id="close2">返回场景</button></dialog></main>
+</body></html>

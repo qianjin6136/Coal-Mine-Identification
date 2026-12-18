@@ -3,3 +3,4 @@
 *.py text eol=lf
 *.toml text eol=lf
 *.txt text eol=lf
+*.dtbo binary

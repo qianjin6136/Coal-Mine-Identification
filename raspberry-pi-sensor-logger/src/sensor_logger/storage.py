@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from sensor_logger.models import GasReading
+from sensor_logger.thresholds import status_message_for_reading
 
 
 # CSV 表格固定为这 7 列
@@ -102,18 +103,12 @@ class GasCsvWriter:
                     "f",
                 )
 
-            # 如果传感器返回错误，就写入状态栏
-            if reading.error:
-                status_messages.append(
-                    f"{DISPLAY_NAMES[channel]}：{reading.error}"
-                )
-
-            # 如果传感器状态不是 normal，也写入状态栏
-            elif reading.status not in ("normal", ""):
-                status_messages.append(
-                    f"{DISPLAY_NAMES[channel]}状态："
-                    f"{reading.status}"
-                )
+            message = status_message_for_reading(
+                reading,
+                DISPLAY_NAMES[channel],
+            )
+            if message:
+                status_messages.append(message)
 
         # 加入采集程序返回的其他错误
         for error in errors:

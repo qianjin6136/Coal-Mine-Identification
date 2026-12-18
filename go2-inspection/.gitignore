@@ -34,6 +34,7 @@ __pycache__/
 
 # Generated contact sheets / reports dropped in package root
 *.png
+!/frontend/media/tron.png
 *.jpg
 *.jpeg
 /tests/*

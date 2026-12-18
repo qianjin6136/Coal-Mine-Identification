@@ -1,0 +1,23 @@
+[Unit]
+Description=YB-SG90 Hardware PWM Gimbal and Active Buzzer Controller
+After=sensor-logger.service
+BindsTo=sensor-logger.service
+PartOf=sensor-logger.service
+
+[Service]
+Type=simple
+User=@@SENSOR_LOGGER_USER@@
+WorkingDirectory=@@PROJECT_ROOT@@
+Environment=PYTHONUNBUFFERED=1
+Environment="PYTHONPATH=@@PROJECT_ROOT@@/src"
+RuntimeDirectory=servo-scanner
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStartPre=+/bin/bash /usr/local/lib/sensor-logger/prepare_pwm.sh @@SENSOR_LOGGER_USER@@
+ExecStart="@@VENV_PYTHON@@" -m sensor_logger.actuators
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+
+[Install]
+WantedBy=sensor-logger.service

@@ -18,9 +18,10 @@ class MeterProcessor:
         self,
         analog_references: Mapping[str, Any] | None = None,
         digital_activation_threshold: float = 0.32,
+        digital_reader=None,
     ) -> None:
         self.analog_references = analog_references or {}
-        self.digital_reader = SevenSegmentReader(digital_activation_threshold)
+        self.digital_reader = digital_reader or SevenSegmentReader(digital_activation_threshold)
 
     def enrich_frame(
         self,

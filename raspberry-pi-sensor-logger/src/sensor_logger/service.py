@@ -11,6 +11,7 @@ from typing import Protocol
 
 from sensor_logger.gas import CHANNELS
 from sensor_logger.models import GasReading, GasSampleResult, ImagePairResult
+from sensor_logger.thermal import PIXEL_COUNT
 
 
 class GasReader(Protocol):
@@ -51,9 +52,11 @@ class GasLogger:
         self,
         gas_reader: GasReader,
         csv_writer: CsvWriter,
+        on_readings: Callable[[tuple[GasReading, ...]], None] | None = None,
     ) -> None:
         self._gas_reader = gas_reader
         self._csv_writer = csv_writer
+        self._on_readings = on_readings
 
     def capture(self, sample_id: int, timestamp: datetime) -> GasSampleResult:
         service_errors: list[str] = []
@@ -72,6 +75,8 @@ class GasLogger:
                 for channel, slave_id in CHANNELS
             )
 
+        if self._on_readings:
+            self._on_readings(readings)
         csv_path = self._csv_writer.append(
             timestamp, sample_id, readings, errors=service_errors
         )
@@ -83,38 +88,54 @@ class GasLogger:
             timestamp=timestamp,
             csv_path=csv_path,
             errors=reading_errors + tuple(service_errors),
+            readings=readings,
         )
 
 
 class ImagePairLogger:
-    """用同一个时间戳保存一帧热像和一张可见光照片。"""
+    """保存热像。旧调用可以附带同步抓拍，新版两路 RGB 独立调度。"""
 
     def __init__(
         self,
         camera: Camera,
         image_writer: ImageWriter,
-        visible_logger: VisibleLogger,
+        visible_logger: VisibleLogger | None = None,
+        on_temperature: Callable[[float | None], None] | None = None,
     ) -> None:
         self._camera = camera
         self._image_writer = image_writer
         self._visible_logger = visible_logger
+        self._on_temperature = on_temperature
 
     def capture(self, sample_id: int, timestamp: datetime) -> ImagePairResult:
         errors: list[str] = []
         thermal_path = None
+        maximum_c = None
         try:
             frame = self._camera.read_frame()
-            thermal_path = self._image_writer.write(frame, timestamp, sample_id)
+            if len(frame) == PIXEL_COUNT and all(math.isfinite(value) for value in frame):
+                maximum_c = max(frame)
         except Exception as error:
-            errors.append(f"热像读取或保存失败：{error}")
+            errors.append(f"热像读取失败：{error}")
+        if self._on_temperature:
+            self._on_temperature(maximum_c)
+        if not errors:
+            try:
+                thermal_path = self._image_writer.write(frame, timestamp, sample_id)
+            except Exception as error:
+                errors.append(f"热像保存失败：{error}")
 
-        visible_result = self._visible_logger.capture(timestamp)
-        errors.extend(visible_result.errors)
+        visible_path = None
+        if self._visible_logger is not None:
+            visible_result = self._visible_logger.capture(timestamp)
+            errors.extend(visible_result.errors)
+            visible_path = visible_result.package_path
         return ImagePairResult(
             sample_id=sample_id,
             timestamp=timestamp,
             thermal_path=thermal_path,
-            visible_path=visible_result.package_path,
+            maximum_c=maximum_c,
+            visible_path=visible_path,
             errors=tuple(errors),
         )
 

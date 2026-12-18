@@ -36,7 +36,7 @@ _THERMAL_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 _FLAT_VISIBLE_NAME_RE = re.compile(
-    r"^color_(?P<date>\d{8})_(?P<time>\d{6})_(?P<microsecond>\d{6})\.jpg$",
+    r"^color_(?P<date>\d{8})_(?P<time>\d{6})_(?P<microsecond>\d{6})(?:_\d{2,})?\.jpg$",
     re.IGNORECASE,
 )
 _CHINA_TIMEZONE = timezone(timedelta(hours=8))
@@ -213,19 +213,12 @@ class OfflineBatchManager:
     def _attach_sensor_analysis(self, batch: Mapping[str, Any]) -> dict[str, Any]:
         result = dict(batch)
         if result.get("sensor_status") == "completed":
-            batch_id = str(result["batch_id"])
-            samples = self.repository.sensor_samples_for_batch(batch_id)
+            samples = self.repository.sensor_samples_for_batch(str(result["batch_id"]))
             result["gas_analysis"] = analyze_gas_samples(samples)
-            thermal = analyze_thermal_samples(
-                samples, trigger_times=self.repository.thermal_trigger_times(batch_id)
-            )
-            result["thermal_trigger_count"] = thermal.trigger_count
-            result["thermal_matched_count"] = thermal.frame_count
-            result["thermal_missing_match_count"] = thermal.missing_match_count
             result["heat_sources"] = [
                 {"sample_key": event.sample_key, "maximum_c": event.maximum_c,
                  "captured_at": event.captured_at}
-                for event in thermal.events
+                for event in analyze_thermal_samples(samples).events
             ]
         return result
 
@@ -249,11 +242,18 @@ class OfflineBatchManager:
                 except Exception as exc:
                     self.repository.mark_sensor_import_failed(batch_id, str(exc))
 
+            self.inspection_service.reset_visual_sequence(batch_id)
             for item in self.repository.get_offline_batch(batch_id)["items"]:
                 if self._stop_event.is_set():
                     self.repository.requeue_running_offline_batch(batch_id)
                     return True
                 if item["status"] != "pending":
+                    if item["status"] == "succeeded" and item.get("capture_id"):
+                        capture_id = str(item["capture_id"])
+                        if self.repository.capture_exists(capture_id):
+                            self.inspection_service.restore_capture_sequence(
+                                batch_id, capture_id, self.repository.get_capture(capture_id)
+                            )
                     continue
                 relative_path = str(item["relative_path"])
                 self.repository.update_offline_item(
@@ -286,6 +286,10 @@ class OfflineBatchManager:
                         if existing["status"] != "processed":
                             self.inspection_service.reprocess_capture(
                                 package.metadata.capture_id
+                            )
+                        else:
+                            self.inspection_service.restore_capture_sequence(
+                                batch_id, package.metadata.capture_id, existing
                             )
                     else:
                         self.inspection_service.ingest_capture(
@@ -446,12 +450,14 @@ class OfflineBatchManager:
             match.group("date") + match.group("time") + match.group("microsecond"),
             "%Y%m%d%H%M%S%f",
         ).replace(tzinfo=_CHINA_TIMEZONE)
+        # 两路相机可能在同一微秒保存图片。旧版扁平目录保持原有 ID。
+        channel = image_path.parent.name if image_path.parent.name in ("rgb1", "rgb2") else None
         metadata = CaptureMetadata(
-            capture_id=image_path.stem,
+            capture_id=f"{channel}_{image_path.stem}" if channel else image_path.stem,
             capture_time=captured_at.isoformat(),
             station_id="",
             robot_pose=RobotPose.from_mapping({}),
-            camera_id=_FLAT_CAMERA_ID,
+            camera_id=channel or _FLAT_CAMERA_ID,
             image_names=(image_path.name,),
         )
         return PackageData(relative_path, metadata, (image_path,))
@@ -602,7 +608,7 @@ class OfflineBatchManager:
                 and _FLAT_VISIBLE_NAME_RE.fullmatch(image_path.name)
             ):
                 items.append(image_path)
-        return sorted(set(items), key=lambda path: path.as_posix())
+        return sorted(set(items), key=lambda path: (path.name, path.as_posix()))
 
     def _load_thermal_samples(
         self, source_root: Path, archive_root: Path

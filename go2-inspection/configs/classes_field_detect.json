@@ -16,5 +16,17 @@
     "type": "analog_meter",
     "name_cn": "指针表",
     "train": true
+  },
+  "crack": {
+    "id": "crack",
+    "type": "crack",
+    "name_cn": "裂缝",
+    "train": true
+  },
+  "indicator_lights": {
+    "id": "indicator_lights",
+    "type": "indicator_lights",
+    "name_cn": "指示灯",
+    "train": true
   }
 }

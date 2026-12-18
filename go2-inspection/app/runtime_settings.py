@@ -10,14 +10,12 @@ from threading import RLock
 from typing import Any, Mapping
 
 from .errors import ConfigurationError, ValidationError
-from .modules.detection import DETECTION_ONLY_IDS, THERMAL_MODULE_ID
-
 MODULE_IDS = (
-    *DETECTION_ONLY_IDS,
     "station_number",
-    THERMAL_MODULE_ID,
     "digital_meter",
     "analog_meter",
+    "crack",
+    "indicator_lights",
 )
 RUNTIME_SETTINGS_SCHEMA_VERSION = 1
 INFERENCE_MODES = {"noop", "gpu"}
@@ -86,8 +84,7 @@ class RuntimeSettingsManager:
         for retired in ("coal_rule", "cloth_rule", "report_readings"):
             raw.pop(retired, None)
         if isinstance(raw.get("modules"), dict):
-            raw["modules"].pop("indicator_lights", None)
-            for module_id in (*DETECTION_ONLY_IDS, THERMAL_MODULE_ID, "digital_meter"):
+            for module_id in MODULE_IDS:
                 raw["modules"].setdefault(module_id, self._defaults["modules"][module_id])
         try:
             return self._validate_complete(raw)

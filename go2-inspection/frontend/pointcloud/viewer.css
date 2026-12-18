@@ -1,0 +1,101 @@
+.cloud-panel {
+  display: block;
+}
+.cloud-empty .cloud-stage,
+.cloud-empty .cloud-footer {
+  display: none;
+}
+.cloud-panel .panel-head {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.cloud-stats,
+.cloud-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cloud-stats {
+  color: var(--muted);
+  margin: 16px 0;
+  gap: 12px 28px;
+}
+.cloud-stats strong {
+  color: var(--accent);
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.cloud-stats b {
+  font-size: 18px;
+  color: var(--text);
+  margin-left: 6px;
+}
+.cloud-stage {
+  position: relative;
+  border-radius: 12px;
+  background: radial-gradient(ellipse, #142734, #091017 75%);
+  overflow: hidden;
+}
+#cloud {
+  display: block;
+  width: 100%;
+  height: clamp(320px, 63vh, 890px);
+  touch-action: none;
+  cursor: grab;
+}
+#cloud:active {
+  cursor: grabbing;
+}
+.cloud-tools {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  gap: 4px;
+  background: #192930eb;
+  border-radius: 10px;
+}
+.cloud-tools button[aria-pressed='true'] {
+  background: #8ed1f126;
+  color: var(--accent);
+}
+.cloud-key {
+  position: absolute;
+  right: 10px;
+  top: 32%;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #bcdae4;
+  pointer-events: none;
+}
+.cloud-key i {
+  height: 105px;
+  width: 7px;
+  border-radius: 5px;
+}
+.cloud-footer {
+  margin-top: 12px;
+  gap: 6px;
+}
+.cloud-footer small {
+  margin-right: auto;
+}
+@media (max-width: 560px) {
+  #cloud {
+    height: clamp(320px, 48vh, 510px);
+  }
+  .cloud-stats {
+    gap: 6px 14px;
+  }
+  .cloud-stats strong,
+  .cloud-footer small {
+    width: 100%;
+  }
+  .cloud-tools button {
+    padding-inline: 9px;
+  }
+  .cloud-footer {
+    justify-content: center;
+  }
+}

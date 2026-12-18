@@ -12,6 +12,8 @@ from .inference import (
 from .modules.registry import build_module_registry_from_config
 from .offline_import import OfflineBatchManager
 from .pipeline import InspectionPipeline
+from .meters.processor import MeterProcessor
+from .meters.tunnel_display import TunnelDisplayReader
 from .runtime_settings import (
     RuntimeSettingsManager,
     build_runtime_defaults,
@@ -39,7 +41,7 @@ def build_service(settings_path: str | None = None) -> InspectionService:
         ),
     )
     runtime_snapshot = runtime_settings.snapshot()
-    # 独立模块注册表负责决定哪些任务启用；仪表模块定位表框，读数由批次复核录入。
+    # 独立模块注册表负责决定哪些任务启用，仪表处理器负责检测框内自动读数。
     module_registry = build_module_registry_from_config(
         merge_module_runtime_settings(base_module_config, runtime_snapshot),
         settings.project_root,
@@ -87,12 +89,15 @@ def build_service(settings_path: str | None = None) -> InspectionService:
         database_path=settings.database_path,
         storage_root=settings.storage_root,
     )
+    digital_model = settings.project_root / base_module_config.get("digital_meter", {}).get("model_path", "")
+    meter_processor = MeterProcessor(digital_reader=TunnelDisplayReader(digital_model) if digital_model.is_file() else None)
     pipeline = InspectionPipeline(
         detector=detector,
         processed_root=repository.processed_root,
         stations=stations,
         fusion_iou=runtime_snapshot["pipeline"]["fusion_iou"],
         module_registry=module_registry,
+        meter_processor=meter_processor,
     )
 
     def apply_runtime(values: dict[str, object]) -> None:

@@ -28,6 +28,7 @@ class GasSampleResult:
     timestamp: datetime
     csv_path: Path
     errors: tuple[str, ...] = ()
+    readings: tuple[GasReading, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -39,3 +40,4 @@ class ImagePairResult:
     thermal_path: Path | None
     visible_path: Path | None
     errors: tuple[str, ...] = ()
+    maximum_c: float | None = None

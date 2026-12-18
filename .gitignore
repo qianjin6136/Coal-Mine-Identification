@@ -82,3 +82,6 @@ transfer-config.json
 /sample/
 /data/
 /data111/
+
+# Deployment archive generated for the Raspberry Pi
+/raspberry-pi-sensor-logger-merged.tar.gz

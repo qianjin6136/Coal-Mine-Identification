@@ -4,7 +4,7 @@ set -u
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 PYTHON_EXE="${PROJECT_ROOT}/.venv/bin/python"
 SERIAL_DEVICE="${SENSOR_LOGGER_SERIAL_PORT:-/dev/serial0}"
-CAMERA_DEVICE="${SENSOR_LOGGER_CAMERA_DEVICE:-/dev/video0}"
+export PYTHONPATH="$PROJECT_ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 FAILURES=0
 
 pass() { printf '[通过] %s\n' "$1"; }
@@ -62,14 +62,19 @@ else
   fail "气体串口 $SERIAL_DEVICE 不存在；请确认 enable_uart=1 并已重启"
 fi
 
-if [[ -e "$CAMERA_DEVICE" ]]; then
-  if v4l2-ctl --device "$CAMERA_DEVICE" --all >/dev/null 2>&1; then
-    pass "USB 相机 $CAMERA_DEVICE 可由 V4L2 打开"
-  else
-    fail "USB 相机 $CAMERA_DEVICE 存在但无法打开；可能被占用或权限不足"
-  fi
+if mapping="$(SENSOR_RGB1="${SENSOR_RGB1:-${SENSOR_LOGGER_CAMERA_DEVICE:-auto}}" \
+    "$PYTHON_EXE" -m sensor_logger --list-cameras)"; then
+  while read -r channel label arrow device; do
+    if [[ -z "$device" || ! -e "$device" ]]; then
+      fail "$channel 未检测到可用节点，请运行 v4l2-ctl --list-devices"
+    elif v4l2-ctl --device "$device" --all >/dev/null 2>&1; then
+      pass "$channel $label 指向 $device，V4L2 可以打开"
+    else
+      fail "$channel $device 无法打开，请检查占用和权限"
+    fi
+  done <<<"$mapping"
 else
-  fail "USB 相机 $CAMERA_DEVICE 不存在；请运行 v4l2-ctl --list-devices 确认编号"
+  fail "无法获取 RGB 相机映射，请检查设备配置和虚拟环境"
 fi
 
 AVAILABLE_MB="$(df -Pm "$PROJECT_ROOT" | awk 'NR==2 {print $4}')"

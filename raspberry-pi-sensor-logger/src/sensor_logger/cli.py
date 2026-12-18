@@ -2,14 +2,21 @@
 from __future__ import annotations
 import argparse
 import logging
+import math
+import os
+import signal
 import sys
 import threading
 from datetime import datetime
+from functools import partial
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Sequence
 
+from sensor_logger.alarms import AlarmMonitor, SmokeInput
+from sensor_logger.cameras import device_path, run_camera, select_devices
 from sensor_logger.gas import FourGasReader
+from sensor_logger.live import LatestSamples, start_preview
 from sensor_logger.service import GasLogger, ImagePairLogger, run_periodic
 from sensor_logger.storage import GasCsvWriter
 from sensor_logger.thermal import Mlx90640Camera, ThermalImageWriter
@@ -20,7 +27,7 @@ LOGGER = logging.getLogger("sensor_logger")
 
 def positive_interval(value: str) -> float:
     interval = float(value)
-    if interval <= 0:
+    if not math.isfinite(interval) or interval <= 0:
         raise argparse.ArgumentTypeError("采样间隔必须大于 0 秒")
     return interval
 
@@ -55,15 +62,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--gas-interval",
+        "--interval",
+        dest="gas_interval",
         type=positive_interval,
         default=5.0,
-        help="气体采样间隔秒数（默认：5）",
+        help="气体采样间隔秒数（默认：5；--interval 为兼容别名）",
     )
     parser.add_argument(
         "--camera-interval",
         type=positive_interval,
         default=1.0,
-        help="热像与 USB 相机同步拍照间隔秒数（默认：1）",
+        help="热像采样间隔秒数（默认：1）",
     )
     parser.add_argument(
         "--serial-port",
@@ -77,15 +86,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="数据根目录（默认：data）",
     )
     parser.add_argument(
-        "--camera-device",
+        "--camera-device", "--camera-device-1",
         type=camera_device,
-        default=0,
-        help="OpenCV 相机编号或 /dev/video* 路径（默认：0）",
+        default=os.environ.get("SENSOR_RGB1", "auto"),
+        help="RGB 相机 1 的编号或设备路径，默认按 USB 接口自动分配",
+    )
+    parser.add_argument(
+        "--camera-device-2", type=camera_device, default=os.environ.get("SENSOR_RGB2", "auto"),
+        help="RGB 相机 2 的编号或设备路径，默认选择另一台 USB 相机",
+    )
+    parser.add_argument(
+        "--list-cameras", action="store_true", help="列出两路设备映射并退出，不打开相机",
     )
     parser.add_argument("--camera-width", type=positive_integer, default=1920)
     parser.add_argument("--camera-height", type=positive_integer, default=1080)
     parser.add_argument(
-        "--camera-fps", type=positive_interval, default=30.0, help="请求帧率（默认：30）"
+        "--camera-fps", type=positive_interval, default=os.environ.get("SENSOR_RGB_FPS", "10"),
+        help="每路 RGB 采集和预览的目标帧率（默认 10 帧/秒）"
+    )
+    parser.add_argument(
+        "--rgb-save-interval", type=positive_interval,
+        default=os.environ.get("SENSOR_RGB_SAVE_INTERVAL", "2"),
+        help="每路 RGB 本地照片保存间隔秒数（默认 2），独立于预览帧率",
     )
     parser.add_argument(
         "--camera-quality",
@@ -94,7 +116,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="JPEG 质量 1-100（默认：95）",
     )
     parser.add_argument(
-        "--once", action="store_true", help="只采集一组传感器数据和一组后退出"
+        "--camera-id",
+        default="raspberry_pi_usb",
+        help="兼容旧启动命令保留；单图模式不写入元数据",
+    )
+    parser.add_argument(
+        "--station-id",
+        default=os.environ.get("SENSOR_LOGGER_STATION_ID"),
+        help="兼容旧启动命令保留；单图模式可省略且不写入数据",
+    )
+    parser.add_argument(
+        "--once", action="store_true", help="气体、热像和两路 RGB 各采集一次后退出"
     )
     parser.add_argument(
         "--require-all-hardware",
@@ -181,17 +213,46 @@ class _UnavailableThermalCamera:
         raise OSError(self.reason)
 
 
+def _validated_identifiers(
+    parser: argparse.ArgumentParser, station_id: str | None, camera_id: str
+) -> tuple[str, str]:
+    station = (station_id or "").strip()
+    camera = camera_id.strip()
+    if len(station) > 64:
+        parser.error("--station-id 长度不能超过 64 个字符")
+    if not camera or len(camera) > 64:
+        parser.error("--camera-id 不能为空且长度不能超过 64 个字符")
+    return station, camera
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    station_id, camera_id = _validated_identifiers(parser, args.station_id, args.camera_id)
+    try:
+        devices = select_devices(args.camera_device, args.camera_device_2)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.list_cameras:
+        for channel in ("rgb1", "rgb2"):
+            device = devices.get(channel)
+            print(channel, "未检测到" if device is None else f"{device} -> {device_path(device)}")
+        return 0
     configure_logging(args.log_level)
 
     serial_port = None
     thermal_camera = None
-    visible_logger = None
-    gas_thread: threading.Thread | None = None
+    smoke_input = None
+    alarms = None if args.once else AlarmMonitor()
+    cameras: dict[str, VisibleCameraLogger] = {}
+    workers: list[threading.Thread] = []
     stop_event = threading.Event()
     worker_errors: list[BaseException] = []
+    preview = None
+    samples = LatestSamples(args.gas_interval, args.camera_interval, args.camera_fps)
+    old_sigterm = None
+    if threading.current_thread() is threading.main_thread():
+        old_sigterm = signal.signal(signal.SIGTERM, lambda *_: stop_event.set())
 
     try:
         startup_errors: list[str] = []
@@ -215,25 +276,32 @@ def main(argv: Sequence[str] | None = None) -> int:
             LOGGER.error("%s；其他设备继续采集", message)
             thermal_reader = _UnavailableThermalCamera(message)
 
-        visible_camera = UsbCamera(
-            device=args.camera_device,
-            width=args.camera_width,
-            height=args.camera_height,
-            fps=args.camera_fps,
-            quality=args.camera_quality,
-        )
-        visible_logger = VisibleCameraLogger(
-            visible_camera,
-            VisiblePackageWriter(args.data_dir),
-        )
-        if args.require_all_hardware:
+        for channel in ("rgb1", "rgb2"):
+            if channel not in devices:
+                startup_errors.append(f"{channel} 未检测到 USB 视频节点")
+                LOGGER.warning("%s，请检查连接并重启采集服务", startup_errors[-1])
+                continue
+            device = devices[channel]
+            LOGGER.info("%s → %s (%s)，目标 %.1f 帧/秒", channel, device, device_path(device), args.camera_fps)
+            camera = UsbCamera(device=device, width=args.camera_width, height=args.camera_height,
+                               fps=args.camera_fps, quality=args.camera_quality)
+            writer = VisiblePackageWriter(args.data_dir, station_id, camera_id, channel=channel)
+            cameras[channel] = VisibleCameraLogger(camera, writer, save_interval=args.rgb_save_interval)
+            if args.require_all_hardware:
+                try:
+                    camera.open()
+                except Exception as error:
+                    startup_errors.append(f"{channel} 初始化失败（{device}）：{error}")
+                    LOGGER.error("%s", startup_errors[-1])
+
+        smoke_pin = os.environ.get("SENSOR_SMOKE_GPIO", "").strip()
+        if alarms and smoke_pin:
             try:
-                LOGGER.info("正在检查 USB 相机 %s", args.camera_device)
-                visible_camera.open()
-            except Exception as error:
-                message = f"USB 相机初始化失败（{args.camera_device}）：{error}"
-                startup_errors.append(message)
-                LOGGER.error("%s", message)
+                smoke_input = SmokeInput(int(smoke_pin), os.environ.get("SENSOR_SMOKE_ACTIVE_LEVEL", ""))
+                LOGGER.info("烟雾数字输入已启用，GPIO %s", smoke_pin)
+            except (ValueError, ImportError, RuntimeError, OSError) as error:
+                startup_errors.append(f"烟雾输入初始化失败：{error}")
+                LOGGER.error("%s", startup_errors[-1])
 
         if args.require_all_hardware and startup_errors:
             LOGGER.error("硬件完整性检查失败，因 --require-all-hardware 退出")
@@ -242,15 +310,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         gas_logger = GasLogger(
             gas_reader=gas_reader,
             csv_writer=GasCsvWriter(args.data_dir),
+            on_readings=alarms.gas if alarms else None,
         )
         image_pair_logger = ImagePairLogger(
             camera=thermal_reader,
             image_writer=ThermalImageWriter(args.data_dir),
-            visible_logger=visible_logger,
+            on_temperature=alarms.thermal if alarms else None,
         )
+
+        if os.environ.get("SENSOR_LIVE") == "1" and not args.once:
+            try:
+                preview = start_preview(samples)
+                LOGGER.info("实时预览已监听 127.0.0.1:8765")
+            except OSError:
+                LOGGER.exception("实时预览无法启动，继续本地采集")
 
         def capture_gas(sample_id: int, timestamp: datetime):
             result = gas_logger.capture(sample_id, timestamp)
+            if preview:
+                samples.publish(result)
             if result.errors:
                 LOGGER.warning(
                     "第 %06d 组气体数据已保存，但存在错误：%s",
@@ -261,63 +339,66 @@ def main(argv: Sequence[str] | None = None) -> int:
                 LOGGER.info("第 %06d 组气体数据完成：%s", sample_id, result.csv_path)
             return result
 
-        def capture_images(sample_id: int, timestamp: datetime):
+        def capture_thermal(sample_id: int, timestamp: datetime):
             result = image_pair_logger.capture(sample_id, timestamp)
+            if preview:
+                samples.publish(result)
             if result.errors:
-                LOGGER.warning(
-                    "第 %06d 组图像已部分保存，但存在错误：%s",
-                    sample_id,
-                    "; ".join(result.errors),
-                )
-            else:
-                LOGGER.info(
-                    "第 %06d 组热像与可见光完成：%s；%s",
-                    sample_id,
-                    result.thermal_path,
-                    result.visible_path,
-                )
+                LOGGER.warning("热像采集失败：%s", "; ".join(result.errors))
             return result
 
-        if args.once:
-            gas_result = capture_gas(1, datetime.now().astimezone())
-            image_result = capture_images(1, datetime.now().astimezone())
-            if gas_result.errors or image_result.errors:
-                LOGGER.error("单次硬件测试未全部通过，请查看上方错误和日志")
-                return 1
-        else:
-            LOGGER.info(
-                "开始连续采集：气体 %.1f 秒，热像与可见光 %.1f 秒；按 Ctrl+C 停止",
-                args.gas_interval,
-                args.camera_interval,
-            )
+        def capture_rgb(channel, timestamp):
+            result = cameras[channel].capture(timestamp)
+            if preview:
+                samples.publish_rgb(channel, result)
+            if result.errors:
+                LOGGER.warning("%s：%s", channel, "; ".join(result.errors))
+            return result
 
-            def gas_worker() -> None:
+        def monitor_smoke():
+            failed = False
+            while not stop_event.is_set():
                 try:
-                    run_periodic(
-                        capture_gas,
-                        interval=args.gas_interval,
-                        stop_event=stop_event,
-                    )
-                except BaseException as error:
+                    detected = smoke_input.read()
+                except OSError:
+                    if not failed:
+                        LOGGER.exception("烟雾信号读取失败，保留上次判定并重试")
+                    failed = True
+                else:
+                    if failed:
+                        LOGGER.info("烟雾信号读取已恢复")
+                    failed = False
+                    alarms.smoke(detected)
+                stop_event.wait(0.1)
+
+        if args.once:
+            timestamp = datetime.now().astimezone()
+            results = [capture_gas(1, timestamp), capture_thermal(1, timestamp)]
+            results.extend(capture_rgb(channel, timestamp) for channel in cameras)
+            return int(len(cameras) != 2 or any(result.errors for result in results))
+
+        def start_worker(name, target, *params):
+            def work():
+                try:
+                    target(*params)
+                except Exception as error:
+                    LOGGER.exception("%s 采集线程异常退出", name)
                     worker_errors.append(error)
-                    LOGGER.exception("气体采集线程异常退出")
                     stop_event.set()
+            worker = threading.Thread(target=work, name=name, daemon=True)
+            workers.append(worker)
+            worker.start()
 
-            gas_thread = threading.Thread(
-                target=gas_worker,
-                name="gas-sensor",
-                daemon=True,
-            )
-            gas_thread.start()
-
-            run_periodic(
-                capture_images,
-                interval=args.camera_interval,
-                stop_event=stop_event,
-            )
-
-            if worker_errors:
-                raise RuntimeError("气体采集线程异常退出") from worker_errors[0]
+        LOGGER.info("连续采集：气体 %.1f 秒，热像 %.1f 秒，每路 RGB %.1f 帧/秒，每 %.1f 秒存一张",
+                    args.gas_interval, args.camera_interval, args.camera_fps, args.rgb_save_interval)
+        for channel in cameras:
+            start_worker(channel, run_camera, partial(capture_rgb, channel), args.camera_fps, stop_event)
+        if smoke_input is not None:
+            start_worker("smoke", monitor_smoke)
+        start_worker("gas", partial(run_periodic, capture_gas, interval=args.gas_interval, stop_event=stop_event))
+        run_periodic(capture_thermal, interval=args.camera_interval, stop_event=stop_event)
+        if worker_errors:
+            raise RuntimeError("采集线程异常退出") from worker_errors[0]
         return 0
 
     except KeyboardInterrupt:
@@ -328,13 +409,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     finally:
         stop_event.set()
-        if gas_thread is not None:
-            gas_thread.join(timeout=5.0)
-            if gas_thread.is_alive():
-                LOGGER.error("气体采集线程未在 5 秒内退出")
-        _close_resource(visible_logger, "USB 相机")
+        for worker in workers:
+            worker.join(timeout=2.0)
+            if worker.is_alive():
+                LOGGER.warning("%s 尚未退出，交由进程退出时释放设备", worker.name)
+        busy = {worker.name for worker in workers if worker.is_alive()}
+        if old_sigterm is not None:
+            signal.signal(signal.SIGTERM, old_sigterm)
+        if preview:
+            preview.shutdown()
+            preview.server_close()
+        for channel, camera_logger in cameras.items():
+            if channel not in busy:
+                _close_resource(camera_logger, channel)
         _close_resource(thermal_camera, "MLX90640")
-        _close_resource(serial_port, "气体串口")
+        if "smoke" not in busy:
+            _close_resource(smoke_input, "烟雾输入")
+        if "gas" not in busy:
+            _close_resource(serial_port, "气体串口")
 
 
 if __name__ == "__main__":

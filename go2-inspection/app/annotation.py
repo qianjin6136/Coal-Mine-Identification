@@ -34,6 +34,10 @@ def annotate_image(
         # Pillow 默认字体不保证包含中文；证据图使用稳定的英文类别 ID，
         # 中文业务名称仍在任务详情和报告表格中展示。
         label = str(item.get("class") or item.get("type") or item.get("class_cn"))
+        if item.get("type") == "digital_meter":
+            label += " " + str(item.get("raw_text") or "unreadable")
+        elif item.get("type") == "indicator_lights":
+            label = f"{item.get('color', 'unknown')} {item.get('indicator_role', 'lamp')} {item.get('status', 'unknown')}"
         confidence = item.get("confidence")
         if isinstance(confidence, (int, float)):
             label = f"{label} {confidence:.2f}"
@@ -56,4 +60,6 @@ def _color_for_type(object_type: str) -> tuple[int, int, int]:
         "analog_meter": (148, 0, 211),
         "digital_meter": (220, 20, 60),
         "station_marker": (0, 160, 70),
+        "crack": (255, 140, 0),
+        "indicator_lights": (0, 140, 220),
     }.get(object_type, (255, 215, 0))

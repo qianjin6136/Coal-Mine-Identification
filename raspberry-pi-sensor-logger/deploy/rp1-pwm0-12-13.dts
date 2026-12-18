@@ -1,0 +1,27 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    compatible = "brcm,bcm2712";
+
+    fragment@0 {
+        target = <&gpio>;
+        __overlay__ {
+            rp1_pwm0_12_13: rp1_pwm0_12_13 {
+                function = "pwm0";
+                pins = "gpio12", "gpio13";
+            };
+        };
+    };
+
+    fragment@1 {
+        target = <&pwm>;
+        __overlay__ {
+            pinctrl-names = "default";
+            pinctrl-0 = <&rp1_pwm0_12_13>;
+            assigned-clock-rates = <50000000>;
+            status = "okay";
+        };
+    };
+};
+

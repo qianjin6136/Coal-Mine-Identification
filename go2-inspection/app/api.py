@@ -6,7 +6,6 @@ import os
 import csv
 import io
 import json
-from pathlib import Path
 from urllib.parse import quote
 
 try:
@@ -27,8 +26,8 @@ from .errors import (
     ReportNotReadyError,
 )
 from .factory import build_service
-from .reporting import render_report_preview
-from .ui import inspection_ui_html
+from .live import router as live_router
+from .ui import FRONTEND_DIR, inspection_ui_html, offline_ui_html
 
 
 def create_app() -> FastAPI:
@@ -41,8 +40,8 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description="Imports current Raspberry Pi batches for laptop-side inspection.",
     )
-    static_root = Path(__file__).resolve().parent / "static"
-    app.mount("/static", StaticFiles(directory=static_root), name="static")
+    app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+    app.include_router(live_router)
     app.router.add_event_handler("startup", service.start_background_services)
     app.router.add_event_handler("shutdown", service.stop_background_services)
 
@@ -55,9 +54,9 @@ def create_app() -> FastAPI:
     def ui() -> str:
         return inspection_ui_html()
 
-    @app.get("/ui/report-preview", response_class=HTMLResponse)
-    def report_preview() -> HTMLResponse:
-        return HTMLResponse(render_report_preview())
+    @app.get("/offline", response_class=HTMLResponse)
+    def offline_ui() -> str:
+        return offline_ui_html()
 
     @app.get("/api/v1/runtime-settings")
     def get_runtime_settings() -> dict[str, object]:
