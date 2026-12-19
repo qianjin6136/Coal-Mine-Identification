@@ -77,8 +77,20 @@ class CaptureMetadata:
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> "CaptureMetadata":
-        """校验上传字段，并转换为后续各层可直接信任的领域对象。"""
+        """校验外部上传字段，并转换为后续各层可直接信任的领域对象。"""
 
+        return cls._parse_mapping(data, allow_empty_station_id=False)
+
+    @classmethod
+    def from_stored_mapping(cls, data: Mapping[str, Any]) -> "CaptureMetadata":
+        """从已入库的可信归档快照重建元数据，兼容历史离线记录中的空 station_id。"""
+
+        return cls._parse_mapping(data, allow_empty_station_id=True)
+
+    @classmethod
+    def _parse_mapping(
+        cls, data: Mapping[str, Any], *, allow_empty_station_id: bool
+    ) -> "CaptureMetadata":
         capture_id = str(data.get("capture_id", "")).strip()
         if not _CAPTURE_ID_RE.fullmatch(capture_id):
             raise ValidationError(
@@ -94,8 +106,12 @@ class CaptureMetadata:
         except ValueError as exc:
             raise ValidationError("capture_time must be ISO-8601") from exc
 
-        station_id = str(data.get("station_id", "")).strip()
-        if not station_id or len(station_id) > 64:
+        raw_station = data.get("station_id", "")
+        station_id = "" if raw_station is None else str(raw_station).strip()
+        if allow_empty_station_id:
+            if len(station_id) > 64:
+                raise ValidationError("station_id must be at most 64 characters")
+        elif not station_id or len(station_id) > 64:
             raise ValidationError("station_id is required and must be at most 64 characters")
 
         camera_id = str(data.get("camera_id", "go2_front")).strip()

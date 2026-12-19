@@ -13,6 +13,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Sequence
 
+from sensor_logger.archive import Archive
 from sensor_logger.alarms import AlarmMonitor, SmokeInput
 from sensor_logger.cameras import device_path, run_camera, select_devices
 from sensor_logger.gas import FourGasReader
@@ -320,7 +321,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if os.environ.get("SENSOR_LIVE") == "1" and not args.once:
             try:
-                preview = start_preview(samples)
+                archive = Archive(args.data_dir) if os.environ.get("SENSOR_ARCHIVE") == "1" else None
+                preview = start_preview(samples, archive)
                 LOGGER.info("实时预览已监听 127.0.0.1:8765")
             except OSError:
                 LOGGER.exception("实时预览无法启动，继续本地采集")

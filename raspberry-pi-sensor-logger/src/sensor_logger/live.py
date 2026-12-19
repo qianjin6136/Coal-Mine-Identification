@@ -10,6 +10,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from sensor_logger.archive import Archive
 from sensor_logger.actuators import COMMANDS, request_control
 from sensor_logger.models import GasSampleResult, ImagePairResult
 from sensor_logger.thresholds import status_message_for_reading
@@ -113,11 +114,14 @@ class LatestSamples:
         return payload
 
 
-def start_preview(samples: LatestSamples) -> ThreadingHTTPServer:
+def start_preview(samples: LatestSamples, archive: Archive | None = None) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         timeout = 5
 
         def do_GET(self) -> None:
+            if archive is not None and self.path.startswith("/archive"):
+                archive.serve(self)
+                return
             if self.path not in ("/snapshot", "/visible", "/rgb1", "/rgb2", "/thermal"):
                 self.send_error(404)
                 return

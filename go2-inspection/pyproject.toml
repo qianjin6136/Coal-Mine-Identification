@@ -28,7 +28,7 @@ vision = [
 
 [tool.setuptools]
 include-package-data = false
-packages = ["app", "app.detectors", "app.meters", "app.modules", "frontend"]
+packages = ["app", "app.detectors", "app.meters", "app.modules", "app.sync", "frontend"]
 
 [tool.setuptools.package-data]
 frontend = ["*.html", "console/*", "pointcloud/*", "offline/*", "v4/*", "media/*"]

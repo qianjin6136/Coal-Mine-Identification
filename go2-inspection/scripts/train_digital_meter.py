@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import json
+from collections.abc import Sequence
 from pathlib import Path
 import sys
 
@@ -14,58 +14,44 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from app.meters.digital_model import train_template_model
 
+if __package__:
+    from . import training_common
+else:
+    try:
+        from scripts import training_common
+    except ImportError:
+        import training_common
 
-def main() -> None:
+SUMMARY_EXCLUDED_KEYS = frozenset({"samples_detail"})
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--samples",
-        type=Path,
-        default=PROJECT_ROOT / "configs" / "digital_meter_samples.json",
-    )
-    parser.add_argument(
-        "--model",
-        type=Path,
-        default=PROJECT_ROOT
-        / "runtime_data"
-        / "models"
-        / "digital_meter_templates_v2.npz",
-    )
-    parser.add_argument(
-        "--report",
-        type=Path,
-        default=PROJECT_ROOT
-        / "runtime_data"
-        / "digital_meter"
-        / "training_metrics_v2.json",
+    training_common.add_sample_model_args(
+        parser,
+        samples_default=training_common.DEFAULT_DIGITAL_METER_SAMPLES,
+        model_default=training_common.DEFAULT_DIGITAL_METER_MODEL,
+        report_default=training_common.DEFAULT_DIGITAL_METER_REPORT,
     )
     parser.add_argument(
         "--require-string-accuracy",
         type=float,
         default=0.80,
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     model, metrics = train_template_model(args.samples)
     model.save(args.model)
-    args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(
-        json.dumps(metrics, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    print(
-        json.dumps(
-            {
-                "model": str(args.model.resolve()),
-                "report": str(args.report.resolve()),
-                **{
-                    key: value
-                    for key, value in metrics.items()
-                    if key != "samples_detail"
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
+    training_common.write_training_report_and_print_summary(
+        model_path=args.model,
+        report_path=args.report,
+        metrics=metrics,
+        excluded_summary_keys=SUMMARY_EXCLUDED_KEYS,
     )
     if (
         metrics["string_accuracy_leave_one_image_out"]

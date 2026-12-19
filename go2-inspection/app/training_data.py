@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 from .domain import BoundingBox
 from .errors import ValidationError

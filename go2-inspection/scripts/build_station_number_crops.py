@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import hashlib
 import json
-from pathlib import Path
 import sys
+from collections import Counter
+from pathlib import Path
 from typing import Any, Mapping, Sequence
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -21,6 +20,9 @@ from app.modules.station_number_model import (
     load_station_number_samples,
     segment_station_number,
 )
+from scripts.station_dataset_utils import expand_bbox as _expand_bbox
+from scripts.station_dataset_utils import load_mapping as _load_mapping
+from scripts.station_dataset_utils import resolve_project_path as _resolve_project_path
 
 
 def main() -> None:
@@ -228,36 +230,6 @@ def _largest_bbox(
         bboxes,
         key=lambda value: (value[2] - value[0]) * (value[3] - value[1]),
     )
-
-
-def _expand_bbox(
-    bbox: tuple[int, int, int, int],
-    width: int,
-    height: int,
-    fraction: float,
-) -> tuple[int, int, int, int]:
-    x1, y1, x2, y2 = bbox
-    padding = max(2, round(max(x2 - x1, y2 - y1) * fraction))
-    return (
-        max(0, x1 - padding),
-        max(0, y1 - padding),
-        min(width, x2 + padding),
-        min(height, y2 + padding),
-    )
-
-
-def _load_mapping(path: Path) -> dict[str, Any]:
-    value = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(value, Mapping):
-        raise ValidationError(f"configuration must be a JSON object: {path}")
-    return dict(value)
-
-
-def _resolve_project_path(value: object) -> Path | None:
-    if value is None:
-        return None
-    path = Path(str(value))
-    return (path if path.is_absolute() else PROJECT_ROOT / path).resolve()
 
 
 if __name__ == "__main__":

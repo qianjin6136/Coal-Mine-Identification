@@ -9,7 +9,7 @@ import json
 from urllib.parse import quote
 
 try:
-    from fastapi import Body, FastAPI, HTTPException, Query
+    from fastapi import Body, FastAPI, HTTPException, Query, Request
     from fastapi.responses import FileResponse, HTMLResponse, Response
     from fastapi.staticfiles import StaticFiles
 except ImportError as exc:  # pragma: no cover - 仅在尚未安装依赖时触发
@@ -44,6 +44,20 @@ def create_app() -> FastAPI:
     app.include_router(live_router)
     app.router.add_event_handler("startup", service.start_background_services)
     app.router.add_event_handler("shutdown", service.stop_background_services)
+
+    sync = service.offline_batches.sync if service.offline_batches else None
+    if sync:
+        @app.middleware("http")
+        async def panel_activity(request: Request, call_next):
+            if request.method == "GET" and request.url.path in {
+                "/", "/ui", "/offline", "/api/v1/live", "/api/v1/offline-batches"
+            }:
+                sync.touch()
+            return await call_next(request)
+
+    @app.get("/api/v1/sync/status")
+    def sync_status() -> dict[str, object]:
+        return sync.status() if sync else {"enabled": False}
 
     @app.get("/health")
     def health() -> dict[str, object]:

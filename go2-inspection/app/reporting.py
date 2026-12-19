@@ -17,6 +17,7 @@ from .errors import ReportNotReadyError
 from .gas_analysis import classify_gas_channel, format_gas_sample_data
 from .station_numbers import is_allowed_station_number
 from .storage import CaptureRepository
+from .text_utils import optional_text as _clean_text
 from .thermal_analysis import (
     THERMAL_THRESHOLD_C,
     ThermalAnalysis,
@@ -671,12 +672,6 @@ def _assessment_capture_fields(capture: Mapping[str, Any] | None) -> dict[str, A
         "evidence_path": _capture_evidence_path(capture, result),
     }
 
-def _clean_text(value: object) -> str | None:
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
-
 def _digital_assessment(
     module: object,
     objects: Sequence[Mapping[str, Any]],
@@ -1038,14 +1033,6 @@ def _module_reason(module: object, fallback: str) -> str:
         return fallback
     reason = str(module.get("reason") or "").strip()
     return REASON_LABELS.get(reason, reason or fallback)
-
-def _object_label(item: Mapping[str, Any]) -> str:
-    return str(item.get("class_cn") or item.get("class") or item.get("type") or "未知目标")
-
-def _max_confidence(items: Sequence[Mapping[str, Any]]) -> float | None:
-    values = [_as_float(item.get("confidence")) for item in items]
-    finite = [value for value in values if value is not None]
-    return max(finite) if finite else None
 
 def _max_meter_confidence(items: Sequence[Mapping[str, Any]]) -> float | None:
     values = [

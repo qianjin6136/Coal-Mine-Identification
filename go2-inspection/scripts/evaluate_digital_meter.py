@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 import json
 from pathlib import Path
 import sys
@@ -20,25 +21,34 @@ from app.meters.digital_model import (
     expand_digital_sample_items,
 )
 
+if __package__:
+    from . import training_common
+else:
+    try:
+        from scripts import training_common
+    except ImportError:
+        import training_common
 
-def main() -> None:
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--samples",
-        type=Path,
-        default=PROJECT_ROOT / "configs" / "digital_meter_samples.json",
+    training_common.add_sample_model_args(
+        parser,
+        samples_default=training_common.DEFAULT_DIGITAL_METER_SAMPLES,
+        model_default=training_common.DEFAULT_DIGITAL_METER_MODEL,
     )
     parser.add_argument(
-        "--model",
-        type=Path,
-        default=PROJECT_ROOT
-        / "runtime_data"
-        / "models"
-        / "digital_meter_templates_v2.npz",
+        "--minimum-confidence",
+        type=float,
+        default=training_common.DEFAULT_DIGITAL_METER_MIN_CONFIDENCE,
     )
-    parser.add_argument("--minimum-confidence", type=float, default=0.55)
     parser.add_argument("--output", type=Path)
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     config = json.loads(args.samples.read_text(encoding="utf-8"))
     format_config = config["format"]
@@ -79,10 +89,10 @@ def main() -> None:
         "skipped_unreadable_files": skipped,
         "results": rows,
     }
-    payload = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(payload + "\n", encoding="utf-8")
+        payload = training_common.write_json_report(args.output, report)
+    else:
+        payload = json.dumps(report, ensure_ascii=False, indent=2)
     print(payload)
 
 

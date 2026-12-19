@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
+import json
 from pathlib import Path
 import sys
-import json
-import os
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -19,28 +19,37 @@ from app.modules.station_number_model import (
     load_station_number_samples,
 )
 
+if __package__:
+    from . import training_common
+else:
+    try:
+        from scripts import training_common
+    except ImportError:
+        import training_common
 
-def main() -> None:
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--samples",
-        type=Path,
-        default=PROJECT_ROOT / "configs" / "station_number_samples_v2.json",
+    training_common.add_sample_model_args(
+        parser,
+        samples_default=training_common.DEFAULT_STATION_NUMBER_SAMPLES,
+        model_default=training_common.DEFAULT_STATION_NUMBER_MODEL,
     )
     parser.add_argument(
-        "--model",
-        type=Path,
-        default=PROJECT_ROOT
-        / "runtime_data"
-        / "models"
-        / "station_number_templates_v2.npz",
+        "--minimum-confidence",
+        type=float,
+        default=training_common.DEFAULT_STATION_NUMBER_MIN_CONFIDENCE,
     )
-    parser.add_argument("--minimum-confidence", type=float, default=0.46)
     parser.add_argument("--detector-weights", type=Path)
     parser.add_argument("--detector-confidence", type=float, default=0.25)
     parser.add_argument("--device", default="0")
     parser.add_argument("--output", type=Path)
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     recognizer = StationNumberRecognizer(
         StationNumberTemplateModel.load(args.model),
@@ -103,10 +112,8 @@ def main() -> None:
         ),
         "results": rows,
     }
-    payload = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(payload + "\n", encoding="utf-8")
+        training_common.write_json_report(args.output, report)
         print(
             json.dumps(
                 {key: value for key, value in report.items() if key != "results"},
@@ -115,7 +122,7 @@ def main() -> None:
             )
         )
     else:
-        print(payload)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
 def _detect_station_rois(
@@ -124,15 +131,10 @@ def _detect_station_rois(
     confidence: float,
     device: str,
 ) -> list[list[float] | None]:
-    yolo_config_dir = (PROJECT_ROOT / "runtime_data" / "ultralytics").resolve()
-    yolo_config_dir.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("YOLO_CONFIG_DIR", str(yolo_config_dir))
-    try:
-        from ultralytics import YOLO
-    except ImportError as exc:
-        raise SystemExit(
-            "ultralytics is required when --detector-weights is used"
-        ) from exc
+    YOLO = training_common.load_yolo_class(
+        config_dir=(PROJECT_ROOT / "runtime_data" / "ultralytics").resolve(),
+        missing_message="ultralytics is required when --detector-weights is used",
+    )
     model = YOLO(str(weights))
     predictions = model.predict(
         source=[str(path) for path in image_paths],

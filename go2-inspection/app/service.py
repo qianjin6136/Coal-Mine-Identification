@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import logging
+import sqlite3
 from threading import RLock
 from typing import Any, Callable, Mapping, Sequence, TYPE_CHECKING
 
@@ -14,10 +16,12 @@ from .reporting import build_batch_report, render_gas_log_csv, render_report_htm
 from .result_summary import build_recognition_summary
 from .runtime_settings import RuntimeSettingsManager
 from .station_numbers import is_allowed_station_number
-from .storage import CaptureRepository
+from .storage import CaptureRepository, run_with_sqlite_lock_retry
 
 if TYPE_CHECKING:
     from .offline_import import OfflineBatchManager
+
+LOGGER = logging.getLogger(__name__)
 
 
 class InspectionService:
@@ -78,11 +82,27 @@ class InspectionService:
                 parameters = self._processing_parameters()
                 result = self.pipeline.process(metadata, image_paths)
                 result.processing_parameters = parameters
-            self.repository.save_result(result)
         except Exception as exc:
-            # 图片和任务已入库时保留失败状态，便于诊断或后续离线重跑。
-            self.repository.save_error(metadata.capture_id, str(exc))
+            # 仅在流水线处理失败时记录抓拍错误，避免把数据库保存故障误标为模型失败。
+            try:
+                run_with_sqlite_lock_retry(
+                    lambda: self.repository.save_error(metadata.capture_id, str(exc)),
+                    logger=LOGGER,
+                    operation_name=f"save_error({metadata.capture_id})",
+                )
+            except sqlite3.Error as db_exc:
+                LOGGER.error(
+                    "抓拍 %s 写入失败状态时发生数据库异常（原始错误：%s；数据库错误：%s）",
+                    metadata.capture_id,
+                    exc,
+                    db_exc,
+                )
             raise
+        run_with_sqlite_lock_retry(
+            lambda: self.repository.save_result(result),
+            logger=LOGGER,
+            operation_name=f"save_result({metadata.capture_id})",
+        )
         return self.get_capture(metadata.capture_id)
 
     def get_capture(self, capture_id: str) -> dict[str, Any]:
@@ -268,6 +288,10 @@ class InspectionService:
             raise ReportNotReadyError("offline batch detection is not complete")
         if not batch.get("report_confirmed_at"):
             raise ReportNotReadyError("offline batch report has not been confirmed")
+        if not batch.get("report_available"):
+            raise ReportNotReadyError(
+                "offline batch has unfinished or inconsistent capture items"
+            )
         if not self.report_team_name:
             raise ValidationError("请先在 configs/app.json 中配置 report.team_name")
         report = build_batch_report(self.repository, batch_id)
@@ -447,10 +471,26 @@ class InspectionService:
                 parameters = self._processing_parameters()
                 result = self.pipeline.process(metadata, image_paths)
                 result.processing_parameters = parameters
-            self.repository.save_result(result, deactivate_corrections=True)
         except Exception as exc:
-            self.repository.save_error(capture_id, str(exc))
+            try:
+                run_with_sqlite_lock_retry(
+                    lambda: self.repository.save_error(capture_id, str(exc)),
+                    logger=LOGGER,
+                    operation_name=f"save_error({capture_id})",
+                )
+            except sqlite3.Error as db_exc:
+                LOGGER.error(
+                    "抓拍 %s 重处理写入失败状态时发生数据库异常（原始错误：%s；数据库错误：%s）",
+                    capture_id,
+                    exc,
+                    db_exc,
+                )
             raise
+        run_with_sqlite_lock_retry(
+            lambda: self.repository.save_result(result, deactivate_corrections=True),
+            logger=LOGGER,
+            operation_name=f"save_result({capture_id})",
+        )
         return self.get_capture(capture_id)
 
     @staticmethod

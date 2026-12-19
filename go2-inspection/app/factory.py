@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from .detectors.noop import NoopDetector
 from .errors import ConfigurationError
 from .inference import (
@@ -149,7 +151,20 @@ def build_service(settings_path: str | None = None) -> InspectionService:
         report_team_name=settings.report_team_name,
         report_track_name=settings.report_track_name,
     )
-    service.attach_offline_batches(
-        OfflineBatchManager(settings.dataset_inbox_path, repository, service)
-    )
+    offline = OfflineBatchManager(settings.dataset_inbox_path, repository, service)
+    service.attach_offline_batches(offline)
+    if settings.sync:
+        from .sync.manager import SyncManager
+        from .sync.transport import Config
+        try:
+            config = Config.load(settings.sync, settings.project_root)
+            if config:
+                for protected in (settings.dataset_inbox_path, settings.storage_root):
+                    if config.root.is_relative_to(protected) or protected.is_relative_to(config.root):
+                        raise ValueError("同步目录不得与手动收件箱或业务存储目录重叠")
+                sync = SyncManager(config)
+                sync.snapshots.load()
+                offline.sync = sync
+        except (ValueError, OSError, TypeError, AttributeError, KeyError, OverflowError) as exc:
+            logging.getLogger(__name__).error("自动同步未启动，手动导入仍可用：%s", exc)
     return service

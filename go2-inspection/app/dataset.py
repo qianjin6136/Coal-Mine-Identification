@@ -6,7 +6,9 @@ from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
+
+from .text_utils import optional_text as _optional_text
 
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp"}
@@ -354,13 +356,6 @@ def _capture_id(metadata: Mapping[str, Any], image_path: Path) -> str:
         return value
     parent = image_path.parent.name.strip()
     return parent or image_path.stem
-
-
-def _optional_text(value: Any) -> str | None:
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
 
 
 def _sha256(path: Path) -> str:

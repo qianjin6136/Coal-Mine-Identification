@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 from typing import Any
@@ -28,6 +28,7 @@ class Settings:
     report_team_name: str
     report_track_name: str
     max_image_bytes: int = 20 * 1024 * 1024
+    sync: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str | Path | None = None) -> "Settings":
@@ -84,6 +85,7 @@ class Settings:
 
         return cls(
             project_root=project_root,
+            sync=data.get("sync", {}),
             dataset_inbox_path=dataset_inbox_path,
             storage_root=storage_root,
             database_path=database_path,

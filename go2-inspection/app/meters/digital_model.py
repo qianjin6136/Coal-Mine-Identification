@@ -76,8 +76,6 @@ class TemplateDigitModel:
     ) -> tuple[str, float]:
         """返回数字和置信度；留一评估时可排除同源图片全部模板。"""
 
-        import numpy as np
-
         query = normalize_digit_mask(digit_mask)
         candidates = [
             index

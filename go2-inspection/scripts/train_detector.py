@@ -3,30 +3,43 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 import json
-import os
 from pathlib import Path
+import sys
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+if __package__:
+    from . import training_common
+else:
+    try:
+        from scripts import training_common
+    except ImportError:
+        import training_common
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument("dataset", type=Path, help="dataset.yaml")
     parser.add_argument(
         "--weights",
-        default=str(PROJECT_ROOT / "models" / "base" / "yolo26n.pt"),
+        default=str(training_common.DEFAULT_DETECTOR_WEIGHTS),
     )
     parser.add_argument("--epochs", type=int, default=50)
-    parser.add_argument("--imgsz", type=int, default=640)
-    parser.add_argument("--batch", type=int, default=16)
-    parser.add_argument("--workers", type=int, default=0)
-    parser.add_argument("--device", default=None)
+    training_common.add_detector_common_args(parser, include_workers=True)
     parser.add_argument("--project", type=Path, default=Path("runs/detect"))
     parser.add_argument("--name", default="go2_baseline")
     parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     dataset = args.dataset.resolve()
     if not dataset.is_file():
@@ -49,16 +62,7 @@ def main() -> None:
     if args.dry_run:
         print(json.dumps({"weights": args.weights, "train": options}, indent=2))
         return
-    # Ultralytics 会在 YOLO_CONFIG_DIR 下再创建自己的 Ultralytics 子目录。
-    config_dir = PROJECT_ROOT / "data"
-    config_dir.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("YOLO_CONFIG_DIR", str(config_dir))
-    try:
-        from ultralytics import YOLO
-    except ImportError as exc:
-        raise SystemExit(
-            "ultralytics 未安装；请先安装项目 vision 依赖。"
-        ) from exc
+    YOLO = training_common.load_yolo_class(config_dir=PROJECT_ROOT / "data")
     model = YOLO(args.weights)
     model.train(**options)
 
