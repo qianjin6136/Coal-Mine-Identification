@@ -3,6 +3,7 @@
 import csv
 import os
 from collections.abc import Sequence
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -43,9 +44,10 @@ DISPLAY_NAMES = {
 class GasCsvWriter:
     """每次把四种气体浓度写入 CSV 的同一行。"""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, lock=None) -> None:
         # 气体表格统一保存在 data/gas 文件夹
         self.directory = Path(root) / "gas"
+        self._lock = lock if lock is not None else nullcontext()
 
     def append(
         self,
@@ -56,6 +58,10 @@ class GasCsvWriter:
     ) -> Path:
         """向当天的 CSV 文件追加一行数据。"""
 
+        with self._lock:
+            return self._append(timestamp, sample_id, readings, errors)
+
+    def _append(self, timestamp, sample_id, readings, errors) -> Path:
         # 如果 data/gas 文件夹不存在，就自动创建
         self.directory.mkdir(parents=True, exist_ok=True)
 

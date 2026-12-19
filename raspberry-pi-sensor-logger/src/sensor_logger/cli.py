@@ -18,6 +18,7 @@ from sensor_logger.alarms import AlarmMonitor, SmokeInput
 from sensor_logger.cameras import device_path, run_camera, select_devices
 from sensor_logger.gas import FourGasReader
 from sensor_logger.live import LatestSamples, start_preview
+from sensor_logger.retention import DataRetention
 from sensor_logger.service import GasLogger, ImagePairLogger, run_periodic
 from sensor_logger.storage import GasCsvWriter
 from sensor_logger.thermal import Mlx90640Camera, ThermalImageWriter
@@ -85,6 +86,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=Path("data"),
         help="数据根目录（默认：data）",
+    )
+    parser.add_argument(
+        "--data-limit-mb", type=positive_integer,
+        default=os.environ.get("SENSOR_DATA_LIMIT_MB", "512"),
+        help="数据目录大小上限（MiB，默认 512），超限按最旧文件清理",
     )
     parser.add_argument(
         "--camera-device", "--camera-device-1",
@@ -251,11 +257,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     worker_errors: list[BaseException] = []
     preview = None
     samples = LatestSamples(args.gas_interval, args.camera_interval, args.camera_fps)
+    retention = DataRetention(args.data_dir, args.data_limit_mb * 1024**2)
     old_sigterm = None
     if threading.current_thread() is threading.main_thread():
         old_sigterm = signal.signal(signal.SIGTERM, lambda *_: stop_event.set())
 
     try:
+        retention.prune(include_temporary=True)
         startup_errors: list[str] = []
         try:
             LOGGER.info("正在打开气体串口 %s", args.serial_port)
@@ -310,7 +318,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         gas_logger = GasLogger(
             gas_reader=gas_reader,
-            csv_writer=GasCsvWriter(args.data_dir),
+            csv_writer=GasCsvWriter(args.data_dir, lock=retention.lock),
             on_readings=alarms.gas if alarms else None,
         )
         image_pair_logger = ImagePairLogger(
@@ -321,7 +329,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if os.environ.get("SENSOR_LIVE") == "1" and not args.once:
             try:
-                archive = Archive(args.data_dir) if os.environ.get("SENSOR_ARCHIVE") == "1" else None
+                archive = Archive(args.data_dir) if os.environ.get("SENSOR_ARCHIVE", "1") == "1" else None
                 preview = start_preview(samples, archive)
                 LOGGER.info("实时预览已监听 127.0.0.1:8765")
             except OSError:
@@ -377,6 +385,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             timestamp = datetime.now().astimezone()
             results = [capture_gas(1, timestamp), capture_thermal(1, timestamp)]
             results.extend(capture_rgb(channel, timestamp) for channel in cameras)
+            retention.prune()
             return int(len(cameras) != 2 or any(result.errors for result in results))
 
         def start_worker(name, target, *params):
@@ -393,6 +402,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         LOGGER.info("连续采集：气体 %.1f 秒，热像 %.1f 秒，每路 RGB %.1f 帧/秒，每 %.1f 秒存一张",
                     args.gas_interval, args.camera_interval, args.camera_fps, args.rgb_save_interval)
+        LOGGER.info("数据目录 %s 上限 %d MiB，超限自动清理最旧文件", args.data_dir, args.data_limit_mb)
+        start_worker("retention", retention.run, stop_event)
         for channel in cameras:
             start_worker(channel, run_camera, partial(capture_rgb, channel), args.camera_fps, stop_event)
         if smoke_input is not None:
@@ -416,6 +427,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if worker.is_alive():
                 LOGGER.warning("%s 尚未退出，交由进程退出时释放设备", worker.name)
         busy = {worker.name for worker in workers if worker.is_alive()}
+        if not busy:
+            retention.prune()
         if old_sigterm is not None:
             signal.signal(signal.SIGTERM, old_sigterm)
         if preview:

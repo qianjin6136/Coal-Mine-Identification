@@ -52,6 +52,9 @@ start_web() {
   if [[ -n ${GO2_INSPECTION_SETTINGS:-} ]]; then
     settings+=(--setenv="GO2_INSPECTION_SETTINGS=$(realpath "$GO2_INSPECTION_SETTINGS")")
   fi
+  if [[ -n ${GO2_RGB_SYNC_DIR:-} ]]; then
+    settings+=(--setenv="GO2_RGB_SYNC_DIR=$(realpath -m "$GO2_RGB_SYNC_DIR")")
+  fi
   systemd-run --user --quiet --collect --unit="$unit" --working-directory="$root" \
     --setenv="GO2_LIVE_PORT=$port" --setenv=PYTHONPATH= "${settings[@]}" \
     "$py" -m uvicorn app.api:app --host 127.0.0.1 --port "$web" --log-level warning ||
@@ -93,6 +96,9 @@ elif sample["controls"] is None:
     print("提示：预览已接通，云台控制服务暂未响应。若持续如此，请在巡检控制中选 7 检查服务版本。", file=sys.stderr)
 ' <<<"$result"
       echo "实时接口已连通。$url/ui?live=1"
+      if sync_status=$(curl --noproxy '*' -fsS --max-time 2 "$url/api/v1/live/rgb-sync" 2>/dev/null); then
+        python3 -c 'import json,sys; d=json.load(sys.stdin); print("RGB 原图同步目录：" + d["directory"]); print("同步状态：" + (d["last_error"] or ("已连接" if d["last_sync_at"] else "等待连接")))' <<<"$sync_status"
+      fi
       if [[ ${GO2_OPEN_BROWSER:-1} == 1 ]]; then
         xdg-open "$url/ui?live=1" >/dev/null 2>&1 || echo "请在浏览器打开上面的地址。"
       fi

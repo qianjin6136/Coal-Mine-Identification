@@ -27,6 +27,7 @@ from .errors import (
 )
 from .factory import build_service
 from .live import router as live_router
+from .rgb_sync import RgbArchiveSync
 from .ui import FRONTEND_DIR, inspection_ui_html, offline_ui_html
 
 
@@ -42,10 +43,13 @@ def create_app() -> FastAPI:
     )
     app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
     app.include_router(live_router)
+    sync = service.offline_batches.sync if service.offline_batches else None
+    rgb_sync = RgbArchiveSync(FRONTEND_DIR.parent, sync.config.root if sync else None)
     app.router.add_event_handler("startup", service.start_background_services)
+    app.router.add_event_handler("startup", rgb_sync.start)
+    app.router.add_event_handler("shutdown", rgb_sync.stop)
     app.router.add_event_handler("shutdown", service.stop_background_services)
 
-    sync = service.offline_batches.sync if service.offline_batches else None
     if sync:
         @app.middleware("http")
         async def panel_activity(request: Request, call_next):
@@ -61,7 +65,11 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     def health() -> dict[str, object]:
-        return service.health()
+        return {**service.health(), "rgb_sync": rgb_sync.status()}
+
+    @app.get("/api/v1/live/rgb-sync")
+    def rgb_sync_status() -> dict[str, object]:
+        return rgb_sync.status()
 
     @app.get("/", response_class=HTMLResponse)
     @app.get("/ui", response_class=HTMLResponse)

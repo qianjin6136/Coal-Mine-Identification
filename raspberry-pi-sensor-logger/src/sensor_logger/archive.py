@@ -42,18 +42,24 @@ class Archive:
                 name = f"{folder}/{entry.name}"
                 if not _NAME.fullmatch(name) or entry.is_symlink():
                     continue
-                path = self._file(name)
-                version = _version(path)
+                try:
+                    path = self._file(name)
+                    version = _version(path)
+                except (FileNotFoundError, ValueError):
+                    continue  # 循环存档可能刚刚清理该文件。
                 size = int(version.rsplit("-", 1)[-1], 16)
                 if name.endswith(".csv"):
                     # 采集程序每次追加一条完整记录。末尾未换行的数据留到下一轮。
-                    with path.open("rb") as stream:
-                        start = max(0, size - 65536)
-                        stream.seek(start)
-                        end = stream.read(size - start).rfind(b"\n")
-                        if end < 0:
-                            continue
-                        size = start + end + 1
+                    try:
+                        with path.open("rb") as stream:
+                            start = max(0, size - 65536)
+                            stream.seek(start)
+                            end = stream.read(size - start).rfind(b"\n")
+                            if end < 0:
+                                continue
+                            size = start + end + 1
+                    except FileNotFoundError:
+                        continue
                 if size:
                     records.append(dict(name=name, version=version, size=size))
         return records
@@ -102,7 +108,12 @@ class Archive:
                     return
                 digest.update(block)
                 remaining -= len(block)
-            if version != _version(path):
+            try:
+                current_version = _version(path)
+            except FileNotFoundError:
+                handler.send_error(409)
+                return
+            if version != current_version:
                 handler.send_error(409)
                 return
             stream.seek(offset)
