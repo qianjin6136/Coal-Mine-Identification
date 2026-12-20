@@ -49,6 +49,9 @@ function installShell() {
   document.querySelector('.location').innerHTML =
     '<h1 id="breadcrumb"></h1><span></span>' + icon('pin', 17) + '<strong>仙人溪 1 号隧道</strong>';
   if (liveMode) {
+    document.querySelector('.side-source').innerHTML = '<span class="dot"></span>实时巡检<b>V4</b>';
+    document.querySelector('.location strong').textContent = '隧道巡检 · 位置待确认';
+    document.querySelector('.platform small').textContent = '本轮证据与数字场景';
     $('fullscreen').insertAdjacentHTML('beforebegin',
       button('启动巡检', 'inspection', 'primary', 'id="pi-inspection" disabled'));
   }

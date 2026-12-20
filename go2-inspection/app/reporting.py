@@ -420,10 +420,14 @@ td:nth-child(2){width:190px} td:nth-child(3){width:220px}.evidence{max-width:210
 def render_gas_log_csv(report: BatchReport) -> bytes:
     """按树莓派当前中文七列格式导出独立气体日志。"""
 
+    return render_sensor_csv(report.sensor_samples)
+
+
+def render_sensor_csv(samples):
     stream = StringIO(newline="")
     writer = csv.DictWriter(stream, fieldnames=GAS_CSV_FIELDS, extrasaction="ignore")
     writer.writeheader()
-    for sample in report.sensor_samples:
+    for sample in samples:
         if sample.get("sample_type") != "gas":
             continue
         row = sample.get("raw_gas_row")

@@ -88,6 +88,8 @@ class InspectionPipeline:
                 for item in detections
                 if item.type in allowed_types or item.class_id in allowed_types
             ]
+            if metadata.is_live_patrol:
+                detections = filter_panel_labels(detections)
             if self.meter_processor is not None and phase == "facility":
                 warnings.extend(
                     self.meter_processor.enrich_frame(
@@ -106,7 +108,9 @@ class InspectionPipeline:
                             roi = image[max(0, y1):y2, max(0, x1):x2]
                             state = classify_indicator(roi)
                             if state is None:
-                                continue
+                                if not metadata.is_live_patrol:
+                                    continue
+                                state = {"color": "unknown", "status": "uncertain"}
                             item.attributes.update(state)
                         verified.append(item)
                     detections = verified
@@ -114,7 +118,7 @@ class InspectionPipeline:
 
         # 短连拍中同一目标常被重复检出，先融合再对外输出可减少重复告警。
         fused = fuse_detections(frame_detections, self.fusion_iou)
-        location_text = self._location_text(metadata.station_id)
+        location_text = "位置待确认" if metadata.is_live_patrol else self._location_text(metadata.station_id)
         objects = [detection.to_dict(location_text) for detection in fused]
         if not self.detector.configured:
             warnings.append(
@@ -175,6 +179,8 @@ class InspectionPipeline:
             module.module_id == "station_number" and module.config.get("enabled", True)
             for module in self.module_registry.modules
         )
+        if metadata.is_live_patrol:
+            station_enabled = False
         if state is None:
             state = {
                 "phase": "station_number" if station_enabled else "facility",
@@ -199,6 +205,36 @@ class InspectionPipeline:
     def _location_text(self, station_id: str) -> str:
         station = self.stations.get(station_id, {})
         return str(station.get("location_name", f"{station_id}号区段"))
+
+
+
+def filter_panel_labels(detections: list[Detection]) -> list[Detection]:
+    """固定控制柜有三块并排数字表。仅在整排清晰可见时排除下方的小字标签。"""
+    meters = [item for item in detections if item.type == "digital_meter"]
+    row = [item.bbox for item in meters if item.confidence >= 0.65]
+    if len(meters) <= 3 or len(row) != 3:
+        return detections
+    # 三块表应有共同的水平截线，且水平方向不重叠。
+    row.sort(key=lambda box: box.x1)
+    if max(box.y1 for box in row) >= min(box.y2 for box in row):
+        return detections
+    if any(a.x2 > b.x1 for a, b in zip(row, row[1:])):
+        return detections
+
+    def is_label(item: Detection) -> bool:
+        if item.type != "digital_meter" or item.confidence >= 0.5:
+            return False
+        box = item.bbox
+        for meter in row:
+            height = meter.y2 - meter.y1
+            if (meter.x1 < (box.x1 + box.x2) / 2 < meter.x2
+                    and meter.y2 <= box.y1 < meter.y2 + height / 2
+                    and box.x2 - box.x1 < (meter.x2 - meter.x1) / 2
+                    and box.y2 - box.y1 < height / 2):
+                return True
+        return False
+
+    return [item for item in detections if not is_label(item)]
 
 
 def merge_module_detections(

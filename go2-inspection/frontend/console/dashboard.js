@@ -1,6 +1,7 @@
 'use strict';
 
 function metrics() {
+  if (liveMode) return patrol.metrics();
   const batteryLevel = 82;
   return `<section class="glass machine" aria-label="设备概览">
   <div class="apparatus"><div class="platform-rings"><i></i></div><img src="${data.tron}" alt="TRON1 双轮足机器人"></div>
@@ -50,6 +51,7 @@ function taskProgress() {
   return `<div class="task-progress"><b>${t.done}<small> / 6 站</small></b><span class="progress" role="progressbar" aria-label="站点完成数" aria-valuemin="0" aria-valuemax="6" aria-valuenow="${t.done}"><i style="width:${(t.done / 6) * 100}%"></i></span><strong>${Math.round((t.done / 6) * 100)}%</strong></div>`;
 }
 function activeSummary() {
+  if (liveMode) return '<section id="patrol-progress" class="glass panel journey"></section>';
   const t = state.task;
   return `<section class="glass panel journey"><div class="journey-top"><h2>${icon('route', 21)}巡检进度</h2><span class="task-title" title="${esc(t.name)}">${esc(t.id)} · ${esc(t.name)}</span>${taskProgress()}${button('任务详情' + icon('next', 13), 'tasks', 'text-button')}</div>${route(true)}</section>`;
 }
@@ -62,6 +64,7 @@ function stationInfo(i) {
   );
 }
 function incident() {
+  if (liveMode) return '<section id="patrol-incident" class="panel glass incident"></section>';
   return `<section class="panel glass incident">${panelTitle('异常事件', 'alert', button('查看详情' + icon('next', 13), 'evidence', 'text-button'))}
  <button class="event-button" data-action="evidence"><img src="${data.crack}" alt="疑似裂缝样例图"><span class="event-name"><b>疑似衬砌裂缝</b><span>${icon('pin', 15)}右洞 · 112 m</span></span>${tag(incidentStages[v4Stage], v4Stage === 3 ? 'good' : 'warn')}</button>
  <div class="confidence"><span>识别置信度</span>${unit('91.6', '%')}</div><div class="progress"><i style="width:91.6%"></i></div>

@@ -65,7 +65,8 @@ try {
 } catch {
   storageReady = false;
 }
-let page = 'overview',
+const initialView = new URLSearchParams(location.search).get('view');
+let page = liveMode && ['tasks','monitor','data'].includes(initialView) ? initialView : 'overview',
   feed = liveMode ? 'rgb1' : 'rgb',
   mode = '巡检',
   position = 112,

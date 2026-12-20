@@ -1,10 +1,11 @@
 """通过本机 SSH 隧道读取树莓派快照、设置蜂鸣器和云台状态。"""
 
+import json
 import os
 from http.client import HTTPConnection, HTTPException as ProtocolError
 from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import Response
 
 router = APIRouter()
@@ -18,6 +19,7 @@ def live_snapshot(channel: Literal["snapshot", "visible", "rgb1", "rgb2", "therm
 
 @router.post("/api/v1/live/{device}/{state}")
 def live_control(
+    request: Request,
     device: Literal["buzzer", "gimbal", "inspection"],
     state: Literal["on", "off"],
     x_inspection_control: str = Header(default=""),
@@ -25,7 +27,12 @@ def live_control(
     # 不接受跨站表单触发硬件，也不让客户端指定转发地址或任意路径。
     if x_inspection_control != "1":
         raise HTTPException(403, "缺少设备控制请求头")
-    return _forward("POST", f"/{device}/{state}")
+    response = _forward("POST", f"/{device}/{state}")
+    if device == "inspection" and response.status_code == 200:
+        recording = json.loads(response.body).get("recording")
+        if isinstance(recording, bool):
+            request.app.state.patrol.command(recording)
+    return response
 
 
 def _forward(method: str, path: str) -> Response:

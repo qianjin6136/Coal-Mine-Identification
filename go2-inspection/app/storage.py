@@ -380,7 +380,7 @@ class CaptureRepository(OfflineStore, SensorStore):
                 """
                 SELECT o.batch_id FROM offline_batches o
                 JOIN batch_capture_items i ON i.batch_id = o.batch_id
-                WHERE i.capture_id = ? AND o.status IN ('queued', 'running')
+                WHERE i.capture_id = ? AND o.status IN ('queued', 'running', 'collecting')
                 LIMIT 1
                 """,
                 (capture_id,),

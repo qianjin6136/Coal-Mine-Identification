@@ -27,6 +27,7 @@ from .errors import (
 )
 from .factory import build_service
 from .live import router as live_router
+from .patrol import install_patrol
 from .rgb_sync import RgbArchiveSync
 from .ui import FRONTEND_DIR, inspection_ui_html, offline_ui_html
 
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
     )
     app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
     app.include_router(live_router)
+    install_patrol(app, service)
     sync = service.offline_batches.sync if service.offline_batches else None
     rgb_sync = RgbArchiveSync(FRONTEND_DIR.parent, sync.config.root if sync else None)
     app.router.add_event_handler("startup", service.start_background_services)

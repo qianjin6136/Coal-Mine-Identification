@@ -107,7 +107,7 @@ function renderDetail() {
     content.appendChild(error);
   }
   content.appendChild(buildModuleSection(capture));
-  content.appendChild(buildStationOverrideSection(capture));
+  if (!capture.source_batch_id?.startsWith("live-")) content.appendChild(buildStationOverrideSection(capture));
   content.appendChild(buildCorrectionSection(capture));
   content.appendChild(buildAuditSection(capture));
 }

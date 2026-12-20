@@ -55,6 +55,9 @@ class TunnelDisplayReader:
         self.model = TemplateDigitModel.load(model_path)
 
     def read_image(self, image) -> str | None:
+        return read_panel_digits(image, self.model) or self._read_colored(image)
+
+    def _read_colored(self, image):
         digits, decimals, negative = split_digits(image)
         if not digits or len(digits) > 8 or sum(decimals) > 1 or decimals[-1]:
             return None
@@ -101,3 +104,54 @@ def train_display_model(panel, boxes, readings, destination: Path):
                 labels.append(digit)
                 sources.append("seven_segment_geometry")
     return TemplateDigitModel(np.asarray(templates), labels, sources).save(destination)
+
+
+def read_panel_digits(image, model):
+    """固定控制柜的备选分割。去掉外框和按键，用绿色通道抑制红色光晕。"""
+    import cv2
+    import numpy as np
+
+    if min(image.shape[:2]) < 65:
+        return None
+    panel = cv2.resize(image, (300, 180), interpolation=cv2.INTER_CUBIC)
+    _, green, red = [x.astype(float) for x in cv2.split(panel)]
+    red_display = np.percentile(red - green, 97) > 45
+    light = green if red_display else np.maximum(red, green)
+    light[:22] = light[117:] = 0
+    light[:, :40] = light[:, 236:] = 0
+    threshold = np.percentile(light[38:95, 85:215], 95) * (.67 if red_display else .76)
+    mask = (light > max(58, threshold)).astype('uint8')
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    for index, (x, y, w, h, area) in enumerate(stats[1:], 1):
+        if w > 4*h or x+w >= 235 or y <= 22 or y+h >= 117 or area < 9 or w > 172:
+            mask[labels == index] = 0
+    if not mask.any():
+        return None
+    angle = cv2.minAreaRect(cv2.findNonZero(mask))[2]
+    if angle > 45:
+        angle -= 90
+    if abs(angle) < 19:
+        mask = cv2.warpAffine(mask, cv2.getRotationMatrix2D((150, 65), angle, 1), (300, 180))
+    mask = cv2.warpAffine(mask, np.float32([[1, .14, -9], [0, 1, 0]]), (300, 180))
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    dots = []
+    for index, (x, y, w, h, area) in enumerate(stats[1:], 1):
+        if area < 85:
+            if area >= 12 and y > 65 and w < 13 and h < 13:
+                dots.append(x + w / 2)
+            mask[labels == index] = 0
+    active = np.flatnonzero(mask.sum(axis=0) > 2)
+    groups = np.split(active, np.where(np.diff(active) > 2)[0] + 1)
+    # 本柜仪表为一位小数。小数点不清时禁止推断量级。
+    if not 2 <= len(groups) <= 4 or len(dots) != 1:
+        return None
+    result = []
+    for index, group in enumerate(groups):
+        left, right = group[0], group[-1]+1
+        if (right-3 <= dots[0] <= right+14) != (index == len(groups)-2):
+            return None
+        digit, score = model.predict(mask[:, left:right]*255)
+        if score < .43:
+            return None
+        result.append(digit)
+    return ''.join(result[:-1]) + '.' + result[-1]

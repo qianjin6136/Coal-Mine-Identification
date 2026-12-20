@@ -88,6 +88,12 @@ class UltralyticsDetector:
                 return []
             predict_options["classes"] = class_indexes
         detections = self._predict(predict_options, frame_index)
+        # 远处细裂缝在常规缩放后可能消失。空帧才按原阈值做高分辨率复查。
+        if (not detections and metadata.is_live_patrol
+                and (allowed_types is None or "crack" in allowed_types)):
+            cracks = [int(i) for i, name in self.model.names.items() if self._configured_type(name) == "crack"]
+            if cracks:
+                detections = self._predict({**predict_options, "classes": cracks, "imgsz": 1120}, frame_index)
         # Preserve fine crack detail in tall or wide tunnel photographs.
         if allowed_types is None or "crack" in allowed_types:
             image = read_bgr_image(image_path)

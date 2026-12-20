@@ -75,6 +75,10 @@ class CaptureMetadata:
     image_names: tuple[str, ...]
     batch_id: str | None = None
 
+    @property
+    def is_live_patrol(self) -> bool:
+        return (self.batch_id or "").startswith("live-") and self.station_id.startswith("route-")
+
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> "CaptureMetadata":
         """校验外部上传字段，并转换为后续各层可直接信任的领域对象。"""

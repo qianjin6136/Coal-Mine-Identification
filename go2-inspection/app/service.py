@@ -6,12 +6,15 @@ from dataclasses import replace
 import logging
 import sqlite3
 from threading import RLock
+from uuid import uuid4
 from typing import Any, Callable, Mapping, Sequence, TYPE_CHECKING
 
+from .annotation import annotate_image
 from .domain import BoundingBox, CaptureMetadata
 from .errors import ReportNotReadyError, ValidationError
 from .inference import detector_runtime_mode
 from .pipeline import InspectionPipeline
+from .patrol_store import PatrolStore
 from .reporting import build_batch_report, render_gas_log_csv, render_report_html
 from .result_summary import build_recognition_summary
 from .runtime_settings import RuntimeSettingsManager
@@ -45,6 +48,7 @@ class InspectionService:
         self._apply_runtime_settings = apply_runtime_settings
         self._inference_status_provider = inference_status_provider
         self._runtime_lock = RLock()
+        self.patrol_store = PatrolStore(repository)
         self.report_team_name = report_team_name.strip()
         self.report_track_name = report_track_name.strip()
         self.offline_batches: OfflineBatchManager | None = None
@@ -153,6 +157,8 @@ class InspectionService:
     def confirm_offline_batch_report(self, batch_id: str) -> dict[str, Any]:
         if self.offline_batches is None:
             raise ValidationError("offline batch service is not configured")
+        if self.patrol_store.has(batch_id):
+            self.patrol_store.validate_report(batch_id)
         return self.offline_batches.confirm_report(batch_id)
 
     def get_offline_batch(self, batch_id: str) -> dict[str, Any]:
@@ -205,6 +211,8 @@ class InspectionService:
     def retry_offline_batch(self, batch_id: str) -> dict[str, Any]:
         if self.offline_batches is None:
             raise ValidationError("offline batch service is not configured")
+        if self.patrol_store.has(batch_id):
+            raise ValidationError("实时巡检请在抓拍详情中单张重新识别")
         return self.offline_batches.retry_batch(batch_id)
 
     def _attach_batch_reading_context(self, batch: dict[str, Any]) -> dict[str, Any]:
@@ -292,6 +300,8 @@ class InspectionService:
             raise ReportNotReadyError(
                 "offline batch has unfinished or inconsistent capture items"
             )
+        if self.patrol_store.has(batch_id):
+            return self.patrol_store.report(batch_id)
         if not self.report_team_name:
             raise ValidationError("请先在 configs/app.json 中配置 report.team_name")
         report = build_batch_report(self.repository, batch_id)
@@ -307,6 +317,9 @@ class InspectionService:
         batch = self.offline_batches.get_batch(batch_id)
         if batch["status"] not in {"completed", "completed_with_errors", "failed"}:
             raise ReportNotReadyError("offline batch detection is not complete")
+        if self.patrol_store.has(batch_id):
+            from .reporting import render_sensor_csv
+            return render_sensor_csv(self.repository.sensor_samples_for_batch(batch_id))
         report = build_batch_report(self.repository, batch_id)
         return render_gas_log_csv(report)
 
@@ -387,6 +400,10 @@ class InspectionService:
         }
         # 先撤销报告确认，避免并发下载在结果变化后沿用旧确认状态。
         self.repository.invalidate_report_confirmation_for_capture(capture_id)
+        if self.patrol_store.has(existing.get("source_batch_id")):
+            path = self.repository.processed_root / capture_id / f"review-{uuid4().hex}.jpg"
+            annotate_image(self.repository.registered_image_path(capture_id, 0), path, normalized_objects)
+            corrected_result["annotated_image"] = str(path)
         self.repository.save_correction(
             capture_id,
             corrected_result,
@@ -485,12 +502,16 @@ class InspectionService:
                     exc,
                     db_exc,
                 )
+            if metadata.is_live_patrol:
+                self.patrol_store.reprocessed(metadata.batch_id, capture_id, str(exc))
             raise
         run_with_sqlite_lock_retry(
             lambda: self.repository.save_result(result, deactivate_corrections=True),
             logger=LOGGER,
             operation_name=f"save_result({capture_id})",
         )
+        if metadata.is_live_patrol:
+            self.patrol_store.reprocessed(metadata.batch_id, capture_id)
         return self.get_capture(capture_id)
 
     @staticmethod

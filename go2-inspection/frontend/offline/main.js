@@ -74,6 +74,8 @@ function bindEvents() {
 async function initialize() {
   bindEvents();
   await Promise.all([loadRuntimeSettings(), loadMonitoring()]);
+  const capture = new URLSearchParams(location.search).get("capture");
+  if (capture) await openDetail(capture);
   state.pollTimer = window.setInterval(() => {
     if (!document.hidden && byId("auto-refresh").checked) {
       loadMonitoring();

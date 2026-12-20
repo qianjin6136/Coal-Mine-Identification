@@ -144,8 +144,10 @@ bash go2-inspection/scripts/install_shortcuts.sh
      }
    }
    ```
-2. **放置模型权重文件**（模型权重与样本不随 Git 仓库分发，交接时需另行复制）  
-   将权重放入 `go2-inspection/runtime_data/models/`：
+2. **获取模型权重**
+   在 [GitHub Releases](https://github.com/qianjin6136/Coal-Mine-Identification/releases) 的 Assets 中下载 `*-full.zip`，解压后权重已就位，仍需安装依赖。已有对应版本源码时，只需将 `*-models.zip` 解压到仓库根目录，先备份同名模型。Git 克隆和 GitHub 自动生成的 Source code 压缩包不含权重。
+
+   当前模型目录为 `go2-inspection/runtime_data/models/`，包含以下文件或可选扩展：
    - 目标检测权重：`tunnel_three_classes.pt`（对应 `configs/app.json` 中 `detector.weights`）
    - LED 数字表读数模板：`tunnel_digits.npz`（对应 `configs/modules.json` 中 `digital_meter.model_path`）
    - 编号牌分类模板（如启用编号牌识别）：`station_number_templates_v2.npz`
@@ -429,7 +431,9 @@ export GO2_OPEN_BROWSER=0                 # 设为 0 时启动不自动弹出浏
    - 上位机不会修改或删除 `dataset_inbox/` 中的原始文件；在离线工作台删除批次仅删除系统数据库记录与内部归档，不会删除收件箱或树莓派原件。
 7. **版本兼容与资产交接**：
    - 上位机数据库和 `runtime_data/runtime_settings.json` 均带 `schema_version` 校验，遇到旧版本不兼容文件时程序不会自动覆盖迁移，需先手动归档旧文件再重启初始化。
-   - `runtime_data/models/` 权重、现场样本（`sample/`）和运行数据均不随 Git 提交，团队交接时须另行拷贝并记录版本信息。
+   - 模型通过 Release 附件交接。现场样本、数据库、日志和虚拟环境不打入发布包。
+   - 在 Ubuntu 上提交并推送代码后，在仓库根目录运行 `bash go2-inspection/scripts/package_release.sh v2026.12.21`（换成新版本号，需安装 `zip`）。如需同时保留训练参数、指标和检查点，在命令末尾追加含 `weights/best.pt` 的训练轮次目录。脚本会核对该文件与部署权重是否一致。
+   - 打开 [新建 Release](https://github.com/qianjin6136/Coal-Mine-Identification/releases/new)，创建同名标签，Target 选择刚推送的分支并核对提交。填写标题和更新说明，将 `dist/版本号/` 下全部 ZIP 和 `SHA256SUMS.txt` 拖入附件区，上传完成后点击 **Publish release**。
 8. **网络安全**：实时控制接口（`POST /api/v1/live/{device}/{state}`）及树莓派 8765 归档接口可操作硬件或读取原件，两端服务请保持监听 `127.0.0.1`，仅通过 SSH 隧道转发，不要直接暴露至局域网或公网。
 
 ---

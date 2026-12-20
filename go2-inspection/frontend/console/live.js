@@ -1,7 +1,7 @@
 'use strict';
 
 // 实时采样与本地演练互相独立。禁止把演练的在线状态或样例值作为传感器数据。
-const liveMode = new URLSearchParams(location.search).get('live') === '1';
+const liveMode = new URLSearchParams(location.search).get('demo') !== '1';
 const piChannels = { rgb1: 'RGB 相机 1', rgb2: 'RGB 相机 2', thermal: '热像' };
 const gasChannels = ['ch4', 'o2', 'co', 'h2s'];
 const gasStates = {
@@ -52,6 +52,7 @@ function livePanel(type, large, choices) {
       <div class="overlay">树莓派 / ${piChannels[type]}</div>
     </div>
     <div class="feed-meta"><small class="mono" id="pi-time">等待图像</small><div class="actions">
+    ${type === 'thermal' ? '' : '<button class="primary" data-patrol="capture" id="patrol-capture" disabled>立即识别</button>'}
     ${button('蜂鸣', 'buzzer', 'quiet pi-toggle', 'id="pi-buzzer" disabled aria-label="蜂鸣器"')}
     ${button('云台', 'gimbal', 'quiet pi-toggle', 'id="pi-gimbal" disabled aria-label="云台扫描"')}
     ${button(icon('lens', 16) + (large ? '保存截图' : '截图'), 'snapshot', 'quiet')}</div></div></section>`;
@@ -154,7 +155,7 @@ function paintLive(sample) {
   const status = sample ? '已连接' : '未连接';
   const known = typeof sample?.recording === 'boolean';
   const mode = !sample ? '未连接' : !known ? '请升级采集端' : sample.recording ? '巡检中' : '仅预览';
-  document.querySelector('.top-actions .tag-source').textContent = '树莓派 · ' + mode + ' · 其余模拟';
+  document.querySelector('.top-actions .tag-source').textContent = '树莓派 · ' + mode;
   const control = $('pi-inspection');
   if (control && !inspectionBusy) {
     control.disabled = !known;

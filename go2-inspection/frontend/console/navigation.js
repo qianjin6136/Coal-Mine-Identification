@@ -25,7 +25,7 @@ function render() {
   $('breadcrumb').textContent = pages[page].title;
   selectNav();
   $('content').dataset.view = page;
-  $('content').innerHTML = pages[page].draw();
+  $('content').innerHTML = (liveMode && patrol.views[page] || pages[page].draw)();
   styleHeadings();
   paintBeats();
   placeNav();
@@ -33,7 +33,10 @@ function render() {
   chart();
   map();
   bindVideo();
-  if (liveMode) refreshLive();
+  if (liveMode) {
+    refreshLive();
+    patrol.mount();
+  }
 }
 function placeNav(animate = false) {
   const active = document.querySelector('nav [aria-current="page"]');

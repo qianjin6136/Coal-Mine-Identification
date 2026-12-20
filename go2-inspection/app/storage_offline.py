@@ -11,7 +11,7 @@ from .errors import BatchStateConflictError, CaptureNotFoundError, ValidationErr
 from .storage_sqlite import SQLiteStore
 
 _TERMINAL_BATCH_STATUSES = {"completed", "completed_with_errors", "failed"}
-_ACTIVE_BATCH_STATUSES = {"queued", "running"}
+_ACTIVE_BATCH_STATUSES = {"queued", "running", "collecting"}
 _COUNTED_ITEM_STATUSES = {"succeeded", "failed"}
 
 

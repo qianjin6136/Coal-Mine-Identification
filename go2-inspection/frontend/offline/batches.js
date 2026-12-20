@@ -163,7 +163,8 @@ function offlineBatchCard(batch) {
     }
     card.appendChild(warnings);
   }
-  if (batch.source_available === false) {
+  const liveRoute = batch.batch_id.startsWith("live-");
+  if (!liveRoute && batch.source_available === false) {
     const missing = document.createElement("p");
     missing.className = "batch-source-missing";
     missing.textContent = "收件箱中的原批次目录已不存在，无法继续或重试。";
@@ -202,13 +203,13 @@ function offlineBatchCard(batch) {
       batch, "confirm-detection", "确认并开始检测", acting,
     ));
   }
-  if (batch.can_confirm_report) {
+  if (batch.can_confirm_report && !liveRoute) {
     actions.appendChild(batchActionButton(
       batch, "confirm-report", "确认结果并开放报告", acting,
     ));
   }
   if (
-    ["completed", "completed_with_errors", "failed"].includes(batch.status)
+    !liveRoute && ["completed", "completed_with_errors", "failed"].includes(batch.status)
     && (
       batch.status === "failed"
       || Number(batch.capture_failed || 0) > 0
@@ -222,8 +223,8 @@ function offlineBatchCard(batch) {
     remove.className = "button button-danger compact";
     remove.type = "button";
     remove.textContent = acting ? "正在删除…" : "删除批次";
-    remove.disabled = acting || ["queued", "running"].includes(batch.status);
-    remove.title = remove.disabled && ["queued", "running"].includes(batch.status)
+    remove.disabled = acting || ["queued", "running", "collecting"].includes(batch.status);
+    remove.title = remove.disabled && ["queued", "running", "collecting"].includes(batch.status)
       ? "等待批次处理结束后再删除" : "删除系统记录和内部归档，保留收件箱源文件";
     remove.addEventListener("click", () => deleteOfflineBatch(batch));
     actions.appendChild(remove);
@@ -401,6 +402,7 @@ function gasStatusLabel(status) {
 function batchProgressText(batch) {
   if (batch.status === "discovered") return "等待导入并执行预检";
   if (batch.status === "awaiting_detection_confirmation") return "预检完成，等待人工确认检测";
+  if (batch.status === "collecting") return "控制中心正在采集双路相机和传感器数据";
   if (batch.status === "queued") return "已进入后台队列";
   if (batch.status === "running") return "后台逐包识别中";
   if (batch.status === "completed") return "所有有效抓拍处理完成";

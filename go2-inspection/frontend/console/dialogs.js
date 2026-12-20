@@ -11,6 +11,7 @@ function openV4(event = false) {
   endDrive('已打开 AI 中台');
   const frame = $('v4-frame');
   $('v4-title').textContent = event ? 'AI 中台 · 疑似衬砌裂缝' : 'AI 中台 · V4 数字场景';
+  if (liveMode) return patrol.openV4(typeof event === 'string' ? event : '');
   v4WantsEvent = event;
   if ($('dialog').open) $('dialog').close();
   if (!$('v4-dialog').open) $('v4-dialog').showModal();

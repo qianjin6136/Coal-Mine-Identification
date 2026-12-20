@@ -25,6 +25,7 @@ const STATUS_LABELS = {
 const BATCH_STATUS_LABELS = {
   discovered: "待导入",
   awaiting_detection_confirmation: "等待检测确认",
+  collecting: "实时采集中",
   queued: "等待处理",
   running: "正在处理",
   completed: "处理完成",
