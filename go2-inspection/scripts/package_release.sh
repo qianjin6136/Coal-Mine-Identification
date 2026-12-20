@@ -16,7 +16,7 @@ if [[ -n $(git status --porcelain) ]]; then
 fi
 
 models=go2-inspection/runtime_data/models
-weights=("$models/tunnel_three_classes.pt" "$models/tunnel_digits.npz")
+weights=("$models/tunnel_three_classes.pt")
 for file in "${weights[@]}"; do
     [[ -s $file ]] || { echo "缺少模型文件 $file" >&2; exit 1; }
 done
@@ -45,7 +45,6 @@ if [[ -n $run ]]; then
     mkdir -p "$tmp/training/weights"
     cp "$run"/weights/{best,last}.pt "$tmp/training/weights/"
     cp "$run/results.csv" "$tmp/training/"
-    if [[ -f $run/initial.pt ]]; then cp "$run/initial.pt" "$tmp/training/"; fi
     # 只保留可移植的训练参数，省去本机模型、数据和输出路径。
     sed -E '/^(model|data|project|save_dir):/d' "$run/args.yaml" > "$tmp/training/args.yaml"
     (cd "$tmp" && zip -qr "assets/$name-training.zip" training)

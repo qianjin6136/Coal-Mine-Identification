@@ -149,7 +149,7 @@ bash go2-inspection/scripts/install_shortcuts.sh
 
    当前模型目录为 `go2-inspection/runtime_data/models/`，包含以下文件或可选扩展：
    - 目标检测权重：`tunnel_three_classes.pt`（对应 `configs/app.json` 中 `detector.weights`）
-   - LED 数字表读数模板：`tunnel_digits.npz`（对应 `configs/modules.json` 中 `digital_meter.model_path`）
+   - LED 数字表使用内置七段读数规则。旧版电脑图片模板 `tunnel_digits.npz` 已停用。仅在具备经验证的打印件实拍模板时，才将其放到 `configs/modules.json` 指定的 `tunnel_digits_printed.npz`。
    - 编号牌分类模板（如启用编号牌识别）：`station_number_templates_v2.npz`
 3. **运行就绪自检**（可选）：
    ```bash
@@ -432,7 +432,7 @@ export GO2_OPEN_BROWSER=0                 # 设为 0 时启动不自动弹出浏
 7. **版本兼容与资产交接**：
    - 上位机数据库和 `runtime_data/runtime_settings.json` 均带 `schema_version` 校验，遇到旧版本不兼容文件时程序不会自动覆盖迁移，需先手动归档旧文件再重启初始化。
    - 模型通过 Release 附件交接。现场样本、数据库、日志和虚拟环境不打入发布包。
-   - 在 Ubuntu 上提交并推送代码后，在仓库根目录运行 `bash go2-inspection/scripts/package_release.sh v2026.12.21`（换成新版本号，需安装 `zip`）。如需同时保留训练参数、指标和检查点，在命令末尾追加含 `weights/best.pt` 的训练轮次目录。脚本会核对该文件与部署权重是否一致。
+   - 在 Ubuntu 上提交并推送代码后，在仓库根目录运行 `bash go2-inspection/scripts/package_release.sh v2026.12.21`（换成新版本号，需安装 `zip`）。如需同时保留训练参数、指标和检查点，在命令末尾追加含 `weights/best.pt` 的训练轮次目录。脚本会核对该文件与部署权重是否一致，只打包当前检测权重和指定轮次的训练结果，排除旧版初始权重及数字模板。
    - 打开 [新建 Release](https://github.com/qianjin6136/Coal-Mine-Identification/releases/new)，创建同名标签，Target 选择刚推送的分支并核对提交。填写标题和更新说明，将 `dist/版本号/` 下全部 ZIP 和 `SHA256SUMS.txt` 拖入附件区，上传完成后点击 **Publish release**。
 8. **网络安全**：实时控制接口（`POST /api/v1/live/{device}/{state}`）及树莓派 8765 归档接口可操作硬件或读取原件，两端服务请保持监听 `127.0.0.1`，仅通过 SSH 隧道转发，不要直接暴露至局域网或公网。
 
