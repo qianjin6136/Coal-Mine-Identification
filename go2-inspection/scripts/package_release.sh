@@ -16,11 +16,9 @@ if [[ -n $(git status --porcelain) ]]; then
 fi
 
 models=go2-inspection/runtime_data/models
-weights=("$models/tunnel_three_classes.pt")
-for file in "${weights[@]}"; do
-    [[ -s $file ]] || { echo "缺少模型文件 $file" >&2; exit 1; }
-done
-if [[ -n $run ]] && ! cmp -s "$run/weights/best.pt" "${weights[0]}"; then
+weight="$models/tunnel_three_classes.pt"
+[[ -s $weight ]] || { echo "缺少模型文件 $weight" >&2; exit 1; }
+if [[ -n $run ]] && ! cmp -s "$run/weights/best.pt" "$weight"; then
     echo "该轮次的 best.pt 与当前部署权重不一致，请核对训练目录。" >&2
     exit 1
 fi
@@ -32,15 +30,19 @@ tmp=$(mktemp -d "$PWD/dist/.release-XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir "$tmp/assets"
 name="Coal-Mine-Identification-$tag"
-git archive --format=tar --prefix="$name/" HEAD | tar -xf - -C "$tmp"
-mkdir -p "$tmp/$name/$models"
-cp "${weights[@]}" "$tmp/$name/$models/"
-(
-    cd "$tmp"
-    zip -qr "assets/$name-full.zip" "$name"
-    cd "$name"
-    zip -q "$tmp/assets/$name-models.zip" "${weights[@]}"
-)
+git archive --format=zip --prefix="$name/" -o "$tmp/assets/$name-full.zip" HEAD
+# 保留 git archive 写入的中文文件名编码和脚本权限。
+python3 - "$tmp/assets" "$name" "$weight" <<'PYTHON'
+from pathlib import Path
+import sys
+from zipfile import ZIP_DEFLATED, ZipFile
+
+directory, name, weight = sys.argv[1:]
+with ZipFile(Path(directory) / f"{name}-full.zip", "a", ZIP_DEFLATED) as archive:
+    archive.write(weight, f"{name}/{weight}")
+with ZipFile(Path(directory) / f"{name}-models.zip", "w", ZIP_DEFLATED) as archive:
+    archive.write(weight)
+PYTHON
 if [[ -n $run ]]; then
     mkdir -p "$tmp/training/weights"
     cp "$run"/weights/{best,last}.pt "$tmp/training/weights/"
