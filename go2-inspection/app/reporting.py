@@ -323,7 +323,7 @@ def summarize_gas_samples(samples: Sequence[Mapping[str, Any]]) -> list[GasSumma
         )
         basis = (
             (
-                f"检测到明确气体报警；首次异常 {first_abnormal[0]}；"
+                f"首次异常时间 {first_abnormal[0]}，"
                 f"{format_gas_sample_data(first_abnormal[1])}"
             )
             if status == STATUS_ABNORMAL

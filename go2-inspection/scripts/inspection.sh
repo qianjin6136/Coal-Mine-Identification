@@ -195,7 +195,7 @@ case "$action" in
   sync)
     cd "$root/../raspberry-pi-sensor-logger"
     # 源码白名单，避开本机虚拟环境、现场记录和用户私有配置。先解到临时目录再更新。
-    tar -czf - README.md pyproject.toml requirements.txt scripts/*.sh deploy/*.service deploy/*.sh deploy/*.dts deploy/*.dtbo src/sensor_logger/*.py |
+    tar -czf - README.md pyproject.toml requirements.txt scripts/*.sh scripts/check_oxygen.py deploy/*.service deploy/*.sh deploy/*.dts deploy/*.dtbo src/sensor_logger/*.py |
       ssh "${ssh_opts[@]}" -T "$target" 'set -eu
         cd "$HOME/raspberry-pi-sensor-logger"
         tmp=$(mktemp -d)
@@ -208,7 +208,9 @@ case "$action" in
           case "$state" in inactive|failed) ;; *) echo "请先在巡检控制选 9 完全停机再同步" >&2; exit 1;; esac
         done
         backup=$(mktemp "$HOME/pi-source-XXXXXXXX.tar.gz")
-        tar -czf "$backup" src/sensor_logger/*.py scripts/*.sh deploy README.md pyproject.toml requirements.txt
+        set -- src/sensor_logger/*.py scripts/*.sh deploy README.md pyproject.toml requirements.txt
+        if [ -f scripts/check_oxygen.py ]; then set -- "$@" scripts/check_oxygen.py; fi
+        tar -czf "$backup" "$@"
         echo "原程序备份 $backup"
         cp -R "$tmp/." .
         echo "已更新程序，采集和云台保持停止。已安装 --live 的可选 5 接通预览。首次安装请在树莓派项目目录执行 bash scripts/install_service.sh --gimbal --live。"'

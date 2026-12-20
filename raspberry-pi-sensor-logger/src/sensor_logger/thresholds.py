@@ -20,7 +20,7 @@ class GasThreshold:
     high_text: str = "高报"
 
 
-# 低氧提示独立于比赛项目的蜂鸣器和云台联动，不更改模组报点。
+# 低氧预警独立于比赛项目的蜂鸣器和云台联动，不更改模组报点。
 O2_WARNING_VOL = Decimal("19.5")
 DEFAULT_THRESHOLDS: dict[str, GasThreshold] = {
     "ch4": GasThreshold("CH4", "%LEL", high=Decimal("25"), high_text="超限"),
@@ -29,7 +29,7 @@ DEFAULT_THRESHOLDS: dict[str, GasThreshold] = {
         "%VOL",
         low=Decimal("19.0"),
         high=Decimal("23.5"),
-        low_text="低氧",
+        low_text="低氧报警",
         high_text="富氧",
     ),
     "co": GasThreshold("CO", "ppm", high=Decimal("24"), high_text="超限"),
@@ -80,8 +80,10 @@ def status_message_for_reading(
     reading: GasReading,
     display_name: str,
     thresholds: dict[str, GasThreshold] | None = None,
+    *,
+    include_raw_status: bool = False,
 ) -> str | None:
-    """生成写入 CSV 状态栏的一条消息。"""
+    """实时页面与 CSV 共用浓度判定，模组原始状态独立保留。"""
 
     if reading.error:
         return f"{display_name}：{reading.error}"
@@ -97,7 +99,15 @@ def status_message_for_reading(
     message = assess_concentration(reading, thresholds)
     if reading.channel.lower() == "o2" and reading.unit in ("", "%VOL"):
         if not message and reading.value is not None and reading.value < O2_WARNING_VOL:
-            message = f"O2低氧提示：{reading.value}%VOL<{O2_WARNING_VOL}%VOL"
+            message = f"O2低氧预警：{reading.value}%VOL<{O2_WARNING_VOL}%VOL"
+        if fault == "low_alarm":
+            # 模组可能在读数回升后仍上报低报。先显示数值判定，再标明模组状态。
+            hardware = f"{display_name}传感器低报状态"
+            if message:
+                hardware = f"{message}；{hardware}"
+            elif reading.value is not None:
+                hardware += f"，当前浓度 {reading.value}%VOL"
+            return f"{hardware}（{fault}）" if include_raw_status else hardware
         if message and fault and fault != "normal":
             return f"{message}；{display_name}状态：{reading.status}"
     if message:

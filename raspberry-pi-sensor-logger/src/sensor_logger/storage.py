@@ -112,6 +112,7 @@ class GasCsvWriter:
             message = status_message_for_reading(
                 reading,
                 DISPLAY_NAMES[channel],
+                include_raw_status=True,
             )
             if message:
                 status_messages.append(message)

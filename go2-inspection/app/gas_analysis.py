@@ -21,6 +21,8 @@ GAS_CHANNELS = {
     "h2s": "H2S",
 }
 
+_OXYGEN_LABELS = {"alarm": "低氧报警", "warning": "低氧预警", "low_alarm": "传感器低报状态"}
+
 _NORMAL_STATUSES = {"正常", "normal", "ok", "pass", "passed"}
 _ABNORMAL_STATUSES = {
     "异常",
@@ -163,7 +165,12 @@ def format_gas_sample_data(sample: Mapping[str, Any]) -> str:
         value = sample.get(value_field)
         rendered = "-" if value is None else _format_number(value)
         unit = str(sample.get(unit_field) or "").strip()
-        values.append(f"{label} {rendered}{unit}")
+        detail = ""
+        if label == "O2":
+            notices = _oxygen_notices(str(sample.get("gas_error") or ""))
+            if notices:
+                detail = "（" + "、".join(_OXYGEN_LABELS[n] for n in notices) + "）"
+        values.append(f"{label} {rendered}{unit}{detail}")
     return "，".join(values)
 
 
@@ -175,12 +182,28 @@ def _format_number(value: Any) -> str:
     return f"{number:g}"
 
 
+def _oxygen_notices(error: str) -> list[str]:
+    """沿用记录当时的判定，兼容旧 CSV 的低氧提示和原始状态码。"""
+    notices = []
+    if re.search(r"(?:^|[；;])\s*O2低氧(?:报警)?[：:]", error, re.I):
+        notices.append("alarm")
+    elif re.search(r"(?:^|[；;])\s*O2低氧(?:预警|提示)[：:]", error, re.I):
+        notices.append("warning")
+    if re.search(r"(?:^|[；;])\s*O2(?:传感器低报状态|状态[：:]\s*low_alarm\b)", error, re.I):
+        notices.append("low_alarm")
+    return notices
+
+
 def _channel_status_from_error(error: str, channel: str) -> str | None:
     if not error:
         return None
     label = GAS_CHANNELS[channel]
     # 树莓派的软件阈值提示与硬件状态字共用中文 CSV 的“状态”栏。
-    if re.search(rf"(?i)(?:^|[；;])\s*{re.escape(label)}(?:超限|低氧(?:提示)?|富氧)[：:]", error):
+    if channel == "o2":
+        notices = _oxygen_notices(error)
+        if notices:
+            return notices[0]
+    if re.search(rf"(?i)(?:^|[；;])\s*{re.escape(label)}(?:超限|富氧)[：:]", error):
         return "alarm"
     status_match = re.search(
         rf"(?i)(?:^|[；;])\s*{re.escape(label)}状态[：:]\s*([a-z_]+)",
