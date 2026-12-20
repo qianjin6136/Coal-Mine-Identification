@@ -48,6 +48,10 @@ function installShell() {
   document.querySelector('.side-source').innerHTML = '<span class="dot"></span>本地演示环境<b>V4</b>';
   document.querySelector('.location').innerHTML =
     '<h1 id="breadcrumb"></h1><span></span>' + icon('pin', 17) + '<strong>仙人溪 1 号隧道</strong>';
+  if (liveMode) {
+    $('fullscreen').insertAdjacentHTML('beforebegin',
+      button('启动巡检', 'inspection', 'primary', 'id="pi-inspection" disabled'));
+  }
   $('fullscreen').innerHTML = icon('expand') + '全屏';
 }
 const panelTitle = (title, key, action = '') =>

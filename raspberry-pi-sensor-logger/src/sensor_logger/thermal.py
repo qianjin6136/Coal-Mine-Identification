@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 import json
 import math
 import statistics
@@ -188,12 +189,12 @@ class ThermalImageWriter:
 
         return self._display_minimum, self._display_maximum
 
-    def write(
+    def encode(
         self,
         temperatures: Sequence[float],
         timestamp: datetime,
         sample_id: int,
-    ) -> Path:
+    ) -> bytes:
         values = [float(value) for value in temperatures]
         if len(values) != PIXEL_COUNT:
             raise ValueError(
@@ -250,12 +251,6 @@ class ThermalImageWriter:
             font=font,
         )
 
-        self.directory.mkdir(parents=True, exist_ok=True)
-        filename = (
-            f"thermal_{timestamp:%Y%m%d_%H%M%S_%f}_{sample_id:06d}.png"
-        )
-        final_path = self.directory / filename
-        temporary_path = final_path.with_suffix(".tmp")
         png_info = PngImagePlugin.PngInfo()
         png_info.add_text(
             THERMAL_STATS_METADATA_KEY,
@@ -274,8 +269,22 @@ class ThermalImageWriter:
                 separators=(",", ":"),
             ),
         )
+        buffer = BytesIO()
+        output.save(buffer, format="PNG", pnginfo=png_info)
+        return buffer.getvalue()
+
+    def write(self, temperatures: Sequence[float], timestamp: datetime, sample_id: int) -> Path:
+        return self.save(self.encode(temperatures, timestamp, sample_id), timestamp, sample_id)
+
+    def save(self, png: bytes, timestamp: datetime, sample_id: int) -> Path:
+        self.directory.mkdir(parents=True, exist_ok=True)
+        filename = (
+            f"thermal_{timestamp:%Y%m%d_%H%M%S_%f}_{sample_id:06d}.png"
+        )
+        final_path = self.directory / filename
+        temporary_path = final_path.with_suffix(".tmp")
         try:
-            output.save(temporary_path, format="PNG", pnginfo=png_info)
+            temporary_path.write_bytes(png)
             temporary_path.replace(final_path)
         finally:
             temporary_path.unlink(missing_ok=True)

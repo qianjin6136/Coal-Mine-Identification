@@ -17,6 +17,7 @@ from sensor_logger.archive import Archive
 from sensor_logger.alarms import AlarmMonitor, SmokeInput
 from sensor_logger.cameras import device_path, run_camera, select_devices
 from sensor_logger.gas import FourGasReader
+from sensor_logger.inspection import Inspection
 from sensor_logger.live import LatestSamples, start_preview
 from sensor_logger.retention import DataRetention
 from sensor_logger.service import GasLogger, ImagePairLogger, run_periodic
@@ -251,6 +252,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     thermal_camera = None
     smoke_input = None
     alarms = None if args.once else AlarmMonitor()
+    live = os.environ.get("SENSOR_LIVE") == "1" and not args.once
+    # 独立离线采集和显式 --once 保持原有行为。
+    inspection = Inspection(recording=not live, on_stop=alarms.reset if alarms else None)
     cameras: dict[str, VisibleCameraLogger] = {}
     workers: list[threading.Thread] = []
     stop_event = threading.Event()
@@ -263,7 +267,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         old_sigterm = signal.signal(signal.SIGTERM, lambda *_: stop_event.set())
 
     try:
-        retention.prune(include_temporary=True)
+        if not live:
+            retention.prune(include_temporary=True)
         startup_errors: list[str] = []
         try:
             LOGGER.info("正在打开气体串口 %s", args.serial_port)
@@ -295,7 +300,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             camera = UsbCamera(device=device, width=args.camera_width, height=args.camera_height,
                                fps=args.camera_fps, quality=args.camera_quality)
             writer = VisiblePackageWriter(args.data_dir, station_id, camera_id, channel=channel)
-            cameras[channel] = VisibleCameraLogger(camera, writer, save_interval=args.rgb_save_interval)
+            cameras[channel] = VisibleCameraLogger(
+                camera, writer, save_interval=args.rgb_save_interval, inspection=inspection,
+            )
             if args.require_all_hardware:
                 try:
                     camera.open()
@@ -318,22 +325,25 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         gas_logger = GasLogger(
             gas_reader=gas_reader,
+            inspection=inspection,
             csv_writer=GasCsvWriter(args.data_dir, lock=retention.lock),
             on_readings=alarms.gas if alarms else None,
         )
         image_pair_logger = ImagePairLogger(
             camera=thermal_reader,
+            inspection=inspection,
             image_writer=ThermalImageWriter(args.data_dir),
             on_temperature=alarms.thermal if alarms else None,
         )
 
-        if os.environ.get("SENSOR_LIVE") == "1" and not args.once:
+        if live:
             try:
                 archive = Archive(args.data_dir) if os.environ.get("SENSOR_ARCHIVE", "1") == "1" else None
-                preview = start_preview(samples, archive)
-                LOGGER.info("实时预览已监听 127.0.0.1:8765")
+                preview = start_preview(samples, archive, inspection)
+                LOGGER.info("仅预览，等待启动巡检。监听 127.0.0.1:8765")
             except OSError:
-                LOGGER.exception("实时预览无法启动，继续本地采集")
+                LOGGER.exception("实时预览无法启动，未开启存档")
+                return 1
 
         def capture_gas(sample_id: int, timestamp: datetime):
             result = gas_logger.capture(sample_id, timestamp)
@@ -341,11 +351,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 samples.publish(result)
             if result.errors:
                 LOGGER.warning(
-                    "第 %06d 组气体数据已保存，但存在错误：%s",
+                    "第 %06d 组气体读取异常：%s",
                     sample_id,
                     ";".join(result.errors),
                 )
-            else:
+            elif result.csv_path:
                 LOGGER.info("第 %06d 组气体数据完成：%s", sample_id, result.csv_path)
             return result
 
@@ -369,6 +379,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             failed = False
             while not stop_event.is_set():
                 try:
+                    session = inspection.session
                     detected = smoke_input.read()
                 except OSError:
                     if not failed:
@@ -378,7 +389,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if failed:
                         LOGGER.info("烟雾信号读取已恢复")
                     failed = False
-                    alarms.smoke(detected)
+                    with inspection.commit(session) as recording:
+                        if recording:
+                            alarms.smoke(detected)
                 stop_event.wait(0.1)
 
         if args.once:
@@ -400,10 +413,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             workers.append(worker)
             worker.start()
 
-        LOGGER.info("连续采集：气体 %.1f 秒，热像 %.1f 秒，每路 RGB %.1f 帧/秒，每 %.1f 秒存一张",
+        LOGGER.info("采样周期：气体 %.1f 秒，热像 %.1f 秒，每路 RGB %.1f 帧/秒，巡检期间每 %.1f 秒存一张",
                     args.gas_interval, args.camera_interval, args.camera_fps, args.rgb_save_interval)
         LOGGER.info("数据目录 %s 上限 %d MiB，超限自动清理最旧文件", args.data_dir, args.data_limit_mb)
-        start_worker("retention", retention.run, stop_event)
+        start_worker("retention", retention.run, stop_event, inspection)
         for channel in cameras:
             start_worker(channel, run_camera, partial(capture_rgb, channel), args.camera_fps, stop_event)
         if smoke_input is not None:
@@ -427,7 +440,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if worker.is_alive():
                 LOGGER.warning("%s 尚未退出，交由进程退出时释放设备", worker.name)
         busy = {worker.name for worker in workers if worker.is_alive()}
-        if not busy:
+        if not busy and inspection.session is not None:
             retention.prune()
         if old_sigterm is not None:
             signal.signal(signal.SIGTERM, old_sigterm)

@@ -10,8 +10,9 @@ from pathlib import Path
 from typing import Protocol
 
 from sensor_logger.gas import CHANNELS
+from sensor_logger.inspection import Inspection
 from sensor_logger.models import GasReading, GasSampleResult, ImagePairResult
-from sensor_logger.thermal import PIXEL_COUNT
+from sensor_logger.thermal import PIXEL_COUNT, ThermalImageWriter
 
 
 class GasReader(Protocol):
@@ -27,7 +28,7 @@ class CsvWriter(Protocol):
 
 
 class ImageWriter(Protocol):
-    def write(self, temperatures, timestamp, sample_id): ...
+    def write(self, temperatures, timestamp, sample_id) -> Path: ...
 
 
 class VisibleResult(Protocol):
@@ -53,12 +54,15 @@ class GasLogger:
         gas_reader: GasReader,
         csv_writer: CsvWriter,
         on_readings: Callable[[tuple[GasReading, ...]], None] | None = None,
+        inspection: Inspection | None = None,
     ) -> None:
+        self._inspection = inspection or Inspection(recording=True)
         self._gas_reader = gas_reader
         self._csv_writer = csv_writer
         self._on_readings = on_readings
 
     def capture(self, sample_id: int, timestamp: datetime) -> GasSampleResult:
+        session = self._inspection.session
         service_errors: list[str] = []
         try:
             readings = self._gas_reader.read_all()
@@ -75,11 +79,12 @@ class GasLogger:
                 for channel, slave_id in CHANNELS
             )
 
-        if self._on_readings:
-            self._on_readings(readings)
-        csv_path = self._csv_writer.append(
-            timestamp, sample_id, readings, errors=service_errors
-        )
+        csv_path = None
+        with self._inspection.commit(session) as recording:
+            if recording:
+                if self._on_readings:
+                    self._on_readings(readings)
+                csv_path = self._csv_writer.append(timestamp, sample_id, readings, errors=service_errors)
         reading_errors = tuple(
             reading.error for reading in readings if reading.error
         )
@@ -101,14 +106,18 @@ class ImagePairLogger:
         image_writer: ImageWriter,
         visible_logger: VisibleLogger | None = None,
         on_temperature: Callable[[float | None], None] | None = None,
+        inspection: Inspection | None = None,
     ) -> None:
+        self._inspection = inspection or Inspection(recording=True)
         self._camera = camera
         self._image_writer = image_writer
         self._visible_logger = visible_logger
         self._on_temperature = on_temperature
 
     def capture(self, sample_id: int, timestamp: datetime) -> ImagePairResult:
+        session = self._inspection.session
         errors: list[str] = []
+        thermal_png = None
         thermal_path = None
         maximum_c = None
         try:
@@ -118,22 +127,37 @@ class ImagePairLogger:
         except Exception as error:
             errors.append(f"热像读取失败：{error}")
         if self._on_temperature:
-            self._on_temperature(maximum_c)
-        if not errors:
+            with self._inspection.commit(session) as recording:
+                if recording:
+                    self._on_temperature(maximum_c)
+        writer = self._image_writer
+        if not errors and isinstance(writer, ThermalImageWriter):
             try:
-                thermal_path = self._image_writer.write(frame, timestamp, sample_id)
+                thermal_png = writer.encode(frame, timestamp, sample_id)
             except Exception as error:
-                errors.append(f"热像保存失败：{error}")
+                errors.append(f"热像编码失败：{error}")
 
         visible_path = None
-        if self._visible_logger is not None:
-            visible_result = self._visible_logger.capture(timestamp)
-            errors.extend(visible_result.errors)
-            visible_path = visible_result.package_path
+        with self._inspection.commit(session) as recording:
+            if recording:
+                if not errors:
+                    try:
+                        if isinstance(writer, ThermalImageWriter):
+                            thermal_path = writer.save(thermal_png, timestamp, sample_id)
+                        else:
+                            # 兼容仅提供 write 的旧版离线写入器。
+                            thermal_path = writer.write(frame, timestamp, sample_id)
+                    except Exception as error:
+                        errors.append(f"热像保存失败：{error}")
+                if self._visible_logger is not None:
+                    visible_result = self._visible_logger.capture(timestamp)
+                    errors.extend(visible_result.errors)
+                    visible_path = visible_result.package_path
         return ImagePairResult(
             sample_id=sample_id,
             timestamp=timestamp,
             thermal_path=thermal_path,
+            thermal_png=thermal_png,
             maximum_c=maximum_c,
             visible_path=visible_path,
             errors=tuple(errors),

@@ -122,6 +122,8 @@ class Mirror:
                 except (OSError, ValueError, SyntaxError):
                     part.unlink(missing_ok=True)
                     raise
+                # 限速下载可能跨过停止时刻。保留暂存文件，下一轮再校验发布。
+                self.transport.require_recording()
                 if stat:
                     with final.open("rb") as old, part.open("rb") as new:
                         while chunk := old.read(self.config.block):
@@ -147,10 +149,14 @@ class Mirror:
         block = min(self.config.block, rate) if rate else self.config.block
         started = time.monotonic()
         received = 0
+        next_check = started + 1
         with path.open("ab") as stream:
             while remaining > 0:
                 if self.stop.is_set():
                     raise InterruptedError("同步正在停止")
+                if time.monotonic() >= next_check:
+                    self.transport.require_recording()
+                    next_check = time.monotonic() + 1
                 data = response.read(min(block, remaining))
                 if not data:
                     raise OSError("文件传输中断")

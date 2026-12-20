@@ -22,6 +22,7 @@ Categories=Utility;
 EOF
   echo "已创建 $file"
 }
+shortcut connect 连接巡检预览 camera-video
 shortcut start 启动巡检 media-playback-start
 shortcut stop 停止巡检 media-playback-stop
 shortcut menu 巡检控制 preferences-system

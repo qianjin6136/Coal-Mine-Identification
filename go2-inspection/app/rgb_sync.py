@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import Event, Lock, Thread
 
 from .sync.mirror import Mirror, below
-from .sync.transport import Config, Entry
+from .sync.transport import Config, Entry, InspectionPaused
 
 
 class TrainingMirror(Mirror):
@@ -24,7 +24,7 @@ class RgbArchiveSync:
         self._stop = Event()
         self._lock = Lock()
         self._thread: Thread | None = None
-        self._status = {"last_sync_at": None, "last_error": None}
+        self._status = {"recording": False, "last_sync_at": None, "last_error": None}
         self.logger = logging.getLogger(__name__)
         if archive_root is not None and (self.directory.is_relative_to(archive_root)
                                          or archive_root.is_relative_to(self.directory)):
@@ -51,7 +51,7 @@ class RgbArchiveSync:
         with self._lock:
             return {
                 "enabled": self.mirror is not None,
-                "running": bool(self._thread and self._thread.is_alive()),
+                "running": bool(self._thread and self._thread.is_alive() and self._status["recording"]),
                 "directory": str(self.directory),
                 "copied": self.mirror.completed if self.mirror else 0,
                 **self._status,
@@ -60,21 +60,30 @@ class RgbArchiveSync:
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                self.sync_once()
+                recording = self.sync_once()
                 with self._lock:
-                    self._status.update(last_sync_at=datetime.now().astimezone().isoformat(), last_error=None)
+                    self._status.update(recording=recording, last_error=None)
+                    if recording:
+                        self._status["last_sync_at"] = datetime.now().astimezone().isoformat()
             except Exception as exc:
                 message = str(exc)
                 with self._lock:
                     if self._status["last_error"] != message:
                         self.logger.warning("RGB 原图同步暂不可用：%s", message)
-                    self._status["last_error"] = message
+                    self._status.update(recording=False, last_error=message)
             self._stop.wait(1)
 
-    def sync_once(self) -> None:
+    def sync_once(self) -> bool:
         """仅同步双路相机已经完成存档的图片；旧图优先补齐。"""
         if self.mirror is None:
-            return
+            return False
+        try:
+            self._copy()
+        except InspectionPaused:
+            return False
+        return True
+
+    def _copy(self) -> None:
         entries = self.mirror.transport.manifest()
         error = None
         with self.mirror.connect() as db:

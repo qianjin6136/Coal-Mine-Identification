@@ -8,7 +8,7 @@ import time
 
 from .batches import Snapshots
 from .mirror import Mirror
-from .transport import Config, Entry
+from .transport import Config, Entry, InspectionPaused
 
 LOGGER = logging.getLogger(__name__)
 
@@ -24,6 +24,7 @@ class SyncManager:
         self.deadline = 0.0
         self.mirror = Mirror(config, self.stopping)
         self.snapshots = Snapshots(self.mirror)
+        self.recording = False
         self.last_success = None
         self.error = None
 
@@ -50,7 +51,7 @@ class SyncManager:
 
     def status(self):
         return {
-            "enabled": True, "active": self.deadline > time.monotonic() and not self.stopping.is_set(),
+            "enabled": True, "active": self.recording and self.deadline > time.monotonic() and not self.stopping.is_set(),
             "last_success": self.last_success, "error": self.error,
             "files": self.mirror.completed, "bytes": self.mirror.transferred,
             "resumed": self.mirror.resumed,
@@ -60,8 +61,9 @@ class SyncManager:
         if not self.cycle.acquire(blocking=False):
             return
         try:
-            self.snapshots.load()
             entries = self.mirror.transport.manifest()
+            self.recording = True
+            self.snapshots.load()
             groups: dict[str, list[Entry]] = defaultdict(list)
             for entry in sorted(entries, key=lambda e: e.name):
                 groups[entry.day].append(entry)
@@ -81,10 +83,13 @@ class SyncManager:
                         except (OSError, ValueError, SyntaxError) as exc:
                             first_error = first_error or exc
                     if len(verified) == len(groups[day]):
+                        self.mirror.transport.require_recording()
                         self.snapshots.publish(day, verified)
             if first_error:
                 raise first_error
             self.last_success = time.time()
+        except InspectionPaused:
+            self.recording = False
         finally:
             self.cycle.release()
 
@@ -99,6 +104,7 @@ class SyncManager:
             try:
                 self.sync_once(require_activity=True)
             except Exception as exc:
+                self.recording = False
                 message = str(exc)[:300]
                 if message != self.error and not self.stopping.is_set():
                     LOGGER.warning("原件同步暂停，稍后重试：%s", message)

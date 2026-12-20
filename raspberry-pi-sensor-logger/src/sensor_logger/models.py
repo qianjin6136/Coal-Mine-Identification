@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -26,7 +26,7 @@ class GasSampleResult:
 
     sample_id: int
     timestamp: datetime
-    csv_path: Path
+    csv_path: Path | None
     errors: tuple[str, ...] = ()
     readings: tuple[GasReading, ...] = ()
 
@@ -41,3 +41,4 @@ class ImagePairResult:
     visible_path: Path | None
     errors: tuple[str, ...] = ()
     maximum_c: float | None = None
+    thermal_png: bytes | None = field(default=None, repr=False, compare=False)

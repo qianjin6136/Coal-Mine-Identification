@@ -12,13 +12,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from sensor_logger.archive import Archive
 from sensor_logger.actuators import COMMANDS, request_control
+from sensor_logger.inspection import Inspection
 from sensor_logger.models import GasSampleResult, ImagePairResult
 from sensor_logger.thresholds import status_message_for_reading
 from sensor_logger.usbcamera import VisibleCaptureResult
 
 
 class LatestSamples:
-    """每路 RGB 只保留最新一帧的 JPEG，热像沿用已有的存档文件。"""
+    """在内存中保留最新的 RGB、热像和气体读数。"""
 
     def __init__(self, gas_interval: float, camera_interval: float, rgb_fps: float = 10.0):
         self.gas_ttl = max(10.0, 3 * gas_interval)
@@ -80,8 +81,8 @@ class LatestSamples:
         peak = None
         if images and now - images[0] <= self.camera_ttl:
             pair = images[1]
-            if pair.thermal_path:
-                sources["thermal"] = pair.thermal_path
+            if pair.thermal_png or pair.thermal_path:
+                sources["thermal"] = pair.thermal_png or pair.thermal_path
                 times["thermal"] = pair.timestamp.isoformat()
                 peak = pair.maximum_c
             if pair.visible_path and "rgb1" not in sources:
@@ -114,27 +115,42 @@ class LatestSamples:
         return payload
 
 
-def start_preview(samples: LatestSamples, archive: Archive | None = None) -> ThreadingHTTPServer:
+def start_preview(
+    samples: LatestSamples, archive: Archive | None, inspection: Inspection, *, port: int = 8765,
+) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         timeout = 5
 
         def do_GET(self) -> None:
+            recording = inspection.session is not None
+            if self.path == "/inspection":
+                self._json(200, {"recording": recording})
+                return
             if archive is not None and self.path.startswith("/archive"):
+                if not recording:
+                    self.send_error(423, "Inspection paused")
+                    return
                 archive.serve(self)
                 return
             if self.path not in ("/snapshot", "/visible", "/rgb1", "/rgb2", "/thermal"):
                 self.send_error(404)
                 return
             sample = samples.snapshot(self.path[1:])
+            sample["recording"] = recording
             sample["controls"] = request_control()
             self._json(200, sample)
 
         def do_POST(self) -> None:
-            if self.path not in COMMANDS:
+            if self.path not in COMMANDS and self.path not in {"/inspection/on", "/inspection/off"}:
                 self.send_error(404)
                 return
             if self.headers.get("X-Inspection-Control") != "1":
                 self.send_error(403)
+                return
+            if self.path.startswith("/inspection/"):
+                recording = inspection.set_recording(self.path == "/inspection/on")
+                logging.getLogger("sensor_logger").info("巡检状态：%s", "存档中" if recording else "仅预览")
+                self._json(200, {"recording": recording})
                 return
             state = request_control(self.path)
             if state is None:
@@ -159,6 +175,6 @@ def start_preview(samples: LatestSamples, archive: Archive | None = None) -> Thr
         def log_message(self, format, *args):
             logging.getLogger("sensor_logger").debug(format, *args)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 8765), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     threading.Thread(target=server.serve_forever, daemon=True, name="preview").start()
     return server

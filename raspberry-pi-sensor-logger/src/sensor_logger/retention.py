@@ -51,6 +51,8 @@ class DataRetention:
             if total > self.max_bytes:
                 self.logger.warning("数据目录仍超过大小限制：%.1f MiB", total / 1024**2)
 
-    def run(self, stop_event) -> None:
+    def run(self, stop_event, inspection) -> None:
         while not stop_event.wait(1):
-            self.prune()
+            with inspection.commit(inspection.session) as recording:
+                if recording:
+                    self.prune()

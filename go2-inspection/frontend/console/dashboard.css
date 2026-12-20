@@ -1142,3 +1142,30 @@ dialog::backdrop {
     padding-inline: 6px;
   }
 }
+
+#pi-inspection {
+  white-space: nowrap;
+  padding: 7px 12px;
+}
+#pi-inspection[data-recording='true'] {
+  background: #f0bd88;
+  color: #2a1b0d;
+  box-shadow: none;
+}
+@media (max-width: 1020px) {
+  .top-actions:has(#pi-inspection) #clock {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  .topbar:has(#pi-inspection) {
+    flex-wrap: wrap;
+    padding-block: 8px;
+  }
+  .top-actions:has(#pi-inspection) {
+    flex-wrap: wrap;
+  }
+  .top-actions:has(#pi-inspection) .tag {
+    max-width: none;
+  }
+}

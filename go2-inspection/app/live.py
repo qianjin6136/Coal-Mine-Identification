@@ -18,7 +18,7 @@ def live_snapshot(channel: Literal["snapshot", "visible", "rgb1", "rgb2", "therm
 
 @router.post("/api/v1/live/{device}/{state}")
 def live_control(
-    device: Literal["buzzer", "gimbal"],
+    device: Literal["buzzer", "gimbal", "inspection"],
     state: Literal["on", "off"],
     x_inspection_control: str = Header(default=""),
 ) -> Response:

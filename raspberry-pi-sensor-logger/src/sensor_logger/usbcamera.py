@@ -10,6 +10,8 @@ import time
 from typing import Any
 from uuid import uuid4
 
+from sensor_logger.inspection import Inspection
+
 
 @dataclass(frozen=True)
 class VisibleCaptureResult:
@@ -165,15 +167,19 @@ class VisibleCameraLogger:
 
     def __init__(
         self, camera: UsbCamera, writer: VisiblePackageWriter, *, save_interval: float = 2.0,
+        inspection: Inspection | None = None,
     ) -> None:
         if save_interval <= 0:
             raise ValueError("RGB 存档间隔必须大于 0 秒")
         self.camera = camera
         self.writer = writer
         self.save_interval = save_interval
-        self._next_save: float | None = None
+        self._inspection = inspection or Inspection(recording=True)
+        self._saved_session = None
+        self._next_save = 0.0
 
     def capture(self, timestamp: datetime) -> VisibleCaptureResult:
+        session = self._inspection.session
         now = time.monotonic()
         capture_id = f"color_{timestamp:%Y%m%d_%H%M%S_%f}"
         try:
@@ -186,21 +192,23 @@ class VisibleCameraLogger:
                 errors=(f"USB 彩色相机抓拍失败：{error}",),
             )
 
-        # 首帧立即保存。按单调时钟调度，避免用帧数计时或在断线后集中补写。
-        if self._next_save is None:
-            self._next_save = now
-        if now < self._next_save:
-            return VisibleCaptureResult(capture_id, timestamp, None, jpeg=color_jpeg)
-        self._next_save += self.save_interval
-        if self._next_save <= now:
-            self._next_save = now + self.save_interval
-        try:
-            return self.writer.write(color_jpeg, timestamp)
-        except Exception as error:
-            return VisibleCaptureResult(
-                capture_id, timestamp, None, jpeg=color_jpeg,
-                errors=(f"RGB 照片保存失败：{error}",),
-            )
+        with self._inspection.commit(session) as recording:
+            if not recording or (session is self._saved_session and now < self._next_save):
+                return VisibleCaptureResult(capture_id, timestamp, None, jpeg=color_jpeg)
+            # 每轮首帧立即存档，即使两轮间隔短于保存周期。
+            if session is not self._saved_session:
+                self._saved_session = session
+                self._next_save = now
+            self._next_save += self.save_interval
+            if self._next_save <= now:
+                self._next_save = now + self.save_interval
+            try:
+                return self.writer.write(color_jpeg, timestamp)
+            except Exception as error:
+                return VisibleCaptureResult(
+                    capture_id, timestamp, None, jpeg=color_jpeg,
+                    errors=(f"RGB 照片保存失败：{error}",),
+                )
 
     def close(self) -> None:
         self.camera.close()

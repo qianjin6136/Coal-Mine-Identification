@@ -116,6 +116,30 @@ async function toggleDevice(device, control) {
   }
 }
 
+let inspectionBusy = false;
+async function toggleInspection(control) {
+  if (!liveMode || inspectionBusy || control.disabled) return;
+  const start = control.dataset.recording === 'false';
+  inspectionBusy = true;
+  control.disabled = true;
+  control.textContent = start ? '正在启动…' : '正在停止…';
+  try {
+    const res = await fetch('/api/v1/live/inspection/' + (start ? 'on' : 'off'), {
+      method: 'POST',
+      headers: { 'X-Inspection-Control': '1' },
+      signal: AbortSignal.timeout(4500),
+    });
+    const result = await res.json();
+    if (!res.ok || result.recording !== start) throw new Error();
+    toast(start ? '巡检已启动，开始保存数据' : '巡检已停止，保留实时预览');
+  } catch {
+    toast('未确认巡检状态，请检查树莓派连接和页面状态');
+  } finally {
+    inspectionBusy = false;
+    refreshLive();
+  }
+}
+
 function paintLive(sample) {
   if (!controlBusy) {
     const reason = !sample
@@ -128,7 +152,18 @@ function paintLive(sample) {
   const gas = sample?.gas,
     images = sample?.images;
   const status = sample ? '已连接' : '未连接';
-  document.querySelector('.top-actions .tag-source').textContent = '树莓派' + status + ' · 其余模拟';
+  const known = typeof sample?.recording === 'boolean';
+  const mode = !sample ? '未连接' : !known ? '请升级采集端' : sample.recording ? '巡检中' : '仅预览';
+  document.querySelector('.top-actions .tag-source').textContent = '树莓派 · ' + mode + ' · 其余模拟';
+  const control = $('pi-inspection');
+  if (control && !inspectionBusy) {
+    control.disabled = !known;
+    control.dataset.recording = String(sample?.recording);
+    control.textContent = !known ? '状态未知' : sample.recording ? '停止巡检' : '启动巡检';
+    control.title = !known ? '等待树莓派确认巡检状态' : sample.recording
+      ? '停止存档、同步与自动联动，继续预览'
+      : '开始存档、同步与自动联动，请确保云台周围安全';
+  }
   if ($('pi-link')) {
     $('pi-link').textContent = '树莓派' + status;
     $('pi-link').classList.toggle('off', !sample);

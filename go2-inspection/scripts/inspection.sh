@@ -79,11 +79,32 @@ stop_web() {
     echo "网页服务由其他进程启动，已保留。"
   fi
 }
+set_recording() {
+  local mode="$1" reply
+  if tunnel_up; then
+    reply="$(curl --noproxy '*' -fsS --max-time 6 -X POST -H 'X-Inspection-Control: 1' \
+      "http://127.0.0.1:$port/inspection/$mode")" || return 1
+  else
+    # 即使上位机网页或隧道已退出，也能经 SSH 停止巡检。
+    reply="$(ssh "${ssh_opts[@]}" -T "$target" \
+      "curl --noproxy '*' -fsS --max-time 6 -X POST -H 'X-Inspection-Control: 1' http://127.0.0.1:8765/inspection/$mode")" || return 1
+  fi
+  python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("recording") is not (sys.argv[1]=="on"))' "$mode" <<<"$reply"
+}
+
 check_preview() {
   local result
   for ((i=0; i<24; i++)); do
     if result="$(curl --noproxy '*' -fsS --max-time 4 "$url/api/v1/live" 2>/dev/null)" &&
         python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not ("images" in d and "gas" in d))' <<<"$result" 2>/dev/null; then
+      python3 -c 'import json,sys; sys.exit(type(json.load(sys.stdin).get("recording")) is not bool)' <<<"$result" ||
+        fail "树莓派未提供巡检开关，旧版可能仍在存档。请选 9 完全停机，再选 8 更新采集端。"
+      if [[ $action == start ]]; then
+        set_recording on || fail "未能确认巡检启动，请在实时页面核对巡检状态。"
+        echo "巡检已启动，开始保存数据。"
+      else
+        python3 -c 'import json,sys; print("已重连正在进行的巡检" if json.load(sys.stdin)["recording"] else "仅预览，未启动巡检")' <<<"$result"
+      fi
       if ! python3 -c 'import json,sys; images=json.load(sys.stdin)["images"]; sys.exit(bool(images and "rgb2" not in images))' <<<"$result"; then
         echo "提示：树莓派仍在返回旧版单相机数据。请停止巡检并同步双相机程序。" >&2
       fi
@@ -97,7 +118,7 @@ elif sample["controls"] is None:
 ' <<<"$result"
       echo "实时接口已连通。$url/ui?live=1"
       if sync_status=$(curl --noproxy '*' -fsS --max-time 2 "$url/api/v1/live/rgb-sync" 2>/dev/null); then
-        python3 -c 'import json,sys; d=json.load(sys.stdin); print("RGB 原图同步目录：" + d["directory"]); print("同步状态：" + (d["last_error"] or ("已连接" if d["last_sync_at"] else "等待连接")))' <<<"$sync_status"
+        python3 -c 'import json,sys; d=json.load(sys.stdin); print("RGB 原图同步目录：" + d["directory"]); print("同步状态：" + (d["last_error"] or ("同步中" if d.get("running") else "等待巡检或下一次检查")))' <<<"$sync_status"
       fi
       if [[ ${GO2_OPEN_BROWSER:-1} == 1 ]]; then
         xdg-open "$url/ui?live=1" >/dev/null 2>&1 || echo "请在浏览器打开上面的地址。"
@@ -106,14 +127,14 @@ elif sample["controls"] is None:
     fi
     sleep 0.5
   done
-  fail "预览不可用。请检查树莓派的 live.conf 和本机 GO2_LIVE_PORT。采集和云台可能仍在运行，可执行 stop。"
+  fail "预览不可用。请检查树莓派的 live.conf 和本机 GO2_LIVE_PORT。采集和云台可能仍在运行，可选 9 完全停机。"
 }
 
 if [[ $action == menu ]]; then
-  printf '%s\n' "目标 $target" "1 启动巡检（异常时自动鸣响并延时扫描）" "2 停止巡检" "3 停用云台和蜂鸣器" "4 恢复云台和蜂鸣器服务" "5 接通预览" "6 断开预览" "7 查看状态" "8 同步采集端（需先停机）" "0 退出"
+  printf '%s\n' "目标 $target" "1 启动巡检（异常时自动鸣响并延时扫描）" "2 停止巡检（保留预览）" "3 停用云台和蜂鸣器" "4 恢复云台和蜂鸣器服务" "5 接通预览" "6 断开预览" "7 查看状态" "8 同步采集端（需先停机）" "9 完全停机（关闭树莓派服务、隧道和空闲网页）" "0 退出"
   read -r -p '请选择：' answer
-  actions=(quit start stop gimbal-stop gimbal-start connect disconnect status sync)
-  [[ $answer =~ ^[0-8]$ ]] || fail "无效选项"
+  actions=(quit start stop gimbal-stop gimbal-start connect disconnect status sync shutdown)
+  [[ $answer =~ ^[0-9]$ ]] || fail "无效选项"
   action="${actions[answer]}"
 fi
 
@@ -124,11 +145,21 @@ case "$action" in
     if [[ $action == start ]]; then
       echo "准备启动树莓派采集和双轴云台，请确保转动范围安全。"
       remote 'sudo systemctl start sensor-logger.service servo-scanner.service && systemctl is-active --quiet sensor-logger.service && systemctl is-active --quiet servo-scanner.service' ||
-        fail "未确认两个服务均已启动。可能已部分启动，请检查 status 或执行 stop。"
+        fail "未确认两个服务均已启动。可能已部分启动，请检查 status 或执行 shutdown。"
+    else
+      remote 'systemctl is-active --quiet sensor-logger.service || {
+        test -f "$HOME/raspberry-pi-sensor-logger/src/sensor_logger/inspection.py" &&
+        systemctl show sensor-logger.service -p Environment --value | grep -qw SENSOR_LIVE=1 &&
+        sudo systemctl start sensor-logger.service
+      }' || fail "无法启动预览，请检查树莓派是否已升级并安装 --live 服务。"
     fi
     check_preview
     ;;
   stop)
+    set_recording off || fail "未确认停止。请核对页面状态，必要时选 9 完全停机。"
+    echo "已停止巡检存档和自动联动，保留预览。"
+    ;;
+  shutdown)
     remote 'sudo systemctl stop servo-scanner.service sensor-logger.service && for unit in servo-scanner.service sensor-logger.service; do state=$(systemctl show -p ActiveState --value "$unit") || exit 1; echo "$unit $state"; [ "$state" = inactive ] || exit 1; done' ||
       fail "未能确认远端停止，保留本地预览。请在树莓派执行 sudo systemctl stop sensor-logger.service 并检查云台。"
     close_tunnel
@@ -174,14 +205,14 @@ case "$action" in
         PYTHONPATH="$tmp/src" .venv/bin/python -B -m sensor_logger --list-cameras
         for service in sensor-logger.service servo-scanner.service; do
           state=$(systemctl show -p ActiveState --value "$service")
-          case "$state" in inactive|failed) ;; *) echo "请先停止采集和云台再同步" >&2; exit 1;; esac
+          case "$state" in inactive|failed) ;; *) echo "请先在巡检控制选 9 完全停机再同步" >&2; exit 1;; esac
         done
         backup=$(mktemp "$HOME/pi-source-XXXXXXXX.tar.gz")
         tar -czf "$backup" src/sensor_logger/*.py scripts/*.sh deploy README.md pyproject.toml requirements.txt
         echo "原程序备份 $backup"
         cp -R "$tmp/." .
-        echo "已更新程序，采集和云台保持停止。首次升级蜂鸣器功能须在树莓派项目目录执行 bash scripts/install_service.sh --gimbal --live。"'
+        echo "已更新程序，采集和云台保持停止。已安装 --live 的可选 5 接通预览。首次安装请在树莓派项目目录执行 bash scripts/install_service.sh --gimbal --live。"'
     ;;
   quit) exit 0 ;;
-  *) fail "可用参数：start | stop | gimbal-start | gimbal-stop | connect | disconnect | status | sync" ;;
+  *) fail "可用参数：start | stop | shutdown | gimbal-start | gimbal-stop | connect | disconnect | status | sync" ;;
 esac

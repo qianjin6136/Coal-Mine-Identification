@@ -11,7 +11,7 @@ STATION_ID=""
 usage() {
   echo "用法: bash scripts/install_service.sh [--gimbal] [--live] [STATION_ID]"
   echo "--gimbal 启用树莓派 5 云台和 GPIO 17 蜂鸣器，异常时自动鸣响，1 秒后扫描。"
-  echo "--live 启用本机 127.0.0.1:8765 实时预览。"
+  echo "--live 启用本机 127.0.0.1:8765 实时预览，点击启动巡检后才开始存档。"
 }
 
 for arg in "$@"; do
@@ -102,7 +102,10 @@ if ((GIMBAL)); then
 fi
 sudo systemctl restart sensor-logger.service
 echo "采集服务已重启，运行用户 $INSTALL_USER，项目目录 $PROJECT_ROOT"
+if ((LIVE)); then
+  echo "默认仅预览，点击启动巡检后才开始保存和同步数据。"
+fi
 if ((GIMBAL)); then
-  echo "异常时蜂鸣器自动鸣响，1 秒后云台扫描。可在上位机实时画面下方操作。"
+  echo "巡检期间异常时蜂鸣器自动鸣响，1 秒后云台扫描。可在上位机实时画面下方操作。"
 fi
 echo "查看日志请运行 journalctl -u sensor-logger.service -u servo-scanner.service -f"

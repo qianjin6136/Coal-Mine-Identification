@@ -15,6 +15,9 @@ document.addEventListener('click', (event) => {
     return;
   }
   switch (action) {
+    case 'inspection':
+      toggleInspection(control);
+      break;
     case 'buzzer':
     case 'gimbal':
       toggleDevice(action, control);

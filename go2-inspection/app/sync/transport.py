@@ -76,6 +76,10 @@ class Entry:
         return self.name.split("_")[1].split(".")[0].replace("-", "")
 
 
+class InspectionPaused(InterruptedError):
+    """已退出巡检，本轮传输到此为止。"""
+
+
 class Transport:
     def __init__(self, config: Config):
         self.config = config
@@ -88,13 +92,22 @@ class Transport:
             conn.sock.settimeout(self.config.timeout)
             conn.request("GET", path, headers={"X-Inspection-Archive": "1"})
             with conn.getresponse() as response:
+                if response.status == 423:
+                    raise InspectionPaused()
                 if response.status != 200:
                     raise OSError(f"树莓派归档服务 HTTP {response.status}")
                 yield response
         finally:
             conn.close()
 
+    def require_recording(self) -> None:
+        # 未升级的采集端可能始终开放归档，必须先确认巡检已启动。
+        with self._request("/inspection") as response:
+            if json.loads(response.read(1024)).get("recording") is not True:
+                raise InspectionPaused()
+
     def manifest(self) -> list[Entry]:
+        self.require_recording()
         with self._request("/archive") as response:
             limit = 64 * 1024 * 1024
             if response.length is None or not 0 < response.length <= limit:

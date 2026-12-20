@@ -47,6 +47,17 @@ class AlarmMonitor:
         self._retry_at = 0.0
         self._unavailable = False
 
+    def reset(self) -> None:
+        with self._lock:
+            self._active.clear()
+            self._retry_at = 0.0
+            self._unavailable = False
+            # 先取消待转、扫描和蜂鸣，再清除控制端保留的告警来源。
+            stopped = request_control("/buzzer/off")
+            cleared = request_control("/alarms/")
+            if stopped is None or cleared is None:
+                LOGGER.warning("巡检已停止，未能确认云台和蜂鸣器已复位，请检查控制服务")
+
     def gas(self, readings: tuple[GasReading, ...]) -> None:
         updates = {}
         for reading in readings:
